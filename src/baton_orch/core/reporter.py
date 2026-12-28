@@ -64,16 +64,20 @@ def update_workspace_index_html(workspace_reports_dir: str | Path) -> Path:
     index_path = root / "index.html"
 
     runs: List[Dict[str, Any]] = []
-    for entry in root.iterdir():
-        if not entry.is_dir() or entry.name.startswith("_"):
-            continue
-        jf = entry / "report.json"
-        if not jf.exists():
-            continue
+    try:
+        entries = list(root.iterdir())
+    except OSError:
+        entries = []
+    for entry in entries:
         try:
+            if not entry.is_dir() or entry.name.startswith("_"):
+                continue
+            jf = entry / "report.json"
+            if not jf.exists():
+                continue
             runs.append(json.loads(jf.read_text(encoding="utf-8")))
         except Exception:  # noqa: BLE001
-            pass
+            continue
 
     runs.sort(key=lambda r: str(r.get("started_at") or ""), reverse=True)
     passed_count = sum(1 for r in runs if r.get("status") == "passed")

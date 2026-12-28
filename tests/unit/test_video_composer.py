@@ -93,7 +93,7 @@ def test_video_composer_stitches_mixed_ratios_and_maps_bdd_db_offsets():
     assert traces[0]["video_offset_sec"] > res.composition["chapters"][1]["start_sec"]
 
     paths = write_run_reports(
-        d,
+        d / "run_r1",
         {
             "run_id": "r1", "scenario_name": "vid-test", "scenario_path": str(d), "workspace_path": str(d),
             "profile_path": str(d), "status": "passed", "fault_class": "NONE",

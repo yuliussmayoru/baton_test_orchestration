@@ -1,0 +1,21 @@
+name: mock-04-producer-crash-early-abort
+version: "1"
+description: "Verifies sibling waiter is aborted immediately (<1s) when producer crashes before emitting"
+timeout_ms: 30000
+
+contracts:
+  sj_ready: ../contracts/sj_ready.schema.json
+
+steps:
+  - id: stage_1_crash_race
+    mode: concurrent
+    timeout_ms: 25000
+    participants:
+      - id: crashing_producer
+        adapter: web_admin_mock
+        args: ["crash"]
+        produces: ["sj_ready"]
+      - id: waiting_consumer
+        adapter: mobile_driver_mock
+        args: ["wait_on_crash"]
+        consumes: ["sj_ready"]

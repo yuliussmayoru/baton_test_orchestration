@@ -1,0 +1,17 @@
+version: "1"
+workspace: mock-polyglot-demo
+default_profile: ./profiles/dev.env
+reports_dir: ../../reports/mock-polyglot
+ledger_dir: ../../.orch/mock-polyglot/ledger
+locks_dir: ../../.orch/mock-polyglot/locks
+
+resources:
+  mock_device_1:
+    concurrency: 1
+  mock_store_1:
+    concurrency: 1
+
+adapters:
+  web_admin_mock: ./adapters/web-admin-mock.yaml
+  mobile_driver_mock: ./adapters/mobile-driver-mock.yaml
+  store_pos_mock: ./adapters/store-pos-mock.yaml

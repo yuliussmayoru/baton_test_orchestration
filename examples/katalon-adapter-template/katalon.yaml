@@ -1,0 +1,39 @@
+# Template Adapter Manifest for Katalon Studio (KRE / `katalonc`)
+# STATUS: Contract-first template ("blind") — runtime verification pending KRE license & Katalon repo.
+
+name: katalon_example
+framework: katalon
+cwd: /path/to/your-katalon-project
+strict_env: true
+
+discovery:
+  scan_dirs: ["Test Suites/orch"]
+
+preflight:
+  - name: check-katalon-project
+    type: file_exists
+    path: "./build.gradle"
+  - name: check-katalonc-available
+    type: command
+    command: ["which", "katalonc"]
+    timeout_ms: 5000
+
+env_projection:
+  BASE_URL: "${APP_BASE_URL}"
+  TEST_USER_EMAIL: "${APP_USER_EMAIL}"
+  TEST_USER_PASSWORD: { ref: "APP_USER_PASSWORD", secret: true }
+  ORCH_DEFER_CLEANUP: "1"
+
+invoke:
+  # Pass per-stage suite via scenario `args: ["-testSuitePath=Test Suites/orch/<journey>/<stage>"]`
+  # and `target_suite: "Test Suites/orch/<journey>/<stage>"` for static discovery.
+  command:
+    - "katalonc"
+    - "-noSplash"
+    - "-runMode=console"
+    - "-projectPath=${KATALON_PROJECT_PATH}"
+    - "-retry=0"
+    - "-browserType=Chrome (headless)"
+    - "-executionProfile=default"
+    - "-reportFolder=${ORCH_ARTIFACT_DIR}/katalon"
+    - "-apiKey=${KATALON_API_KEY}"

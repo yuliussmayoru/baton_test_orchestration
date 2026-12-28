@@ -1,0 +1,30 @@
+name: mock-05-stage-resume
+version: "1"
+description: "Verifies stage-scoped pre-resume rollback and checkpoint resume from stage 3"
+timeout_ms: 60000
+
+contracts:
+  sj_ready: ../contracts/sj_ready.schema.json
+  driver_pod_synced: ../contracts/driver_pod_synced.schema.json
+  ro_confirmed: ../contracts/ro_confirmed.schema.json
+
+steps:
+  - id: stage_1_dispatch
+    mode: sequential
+    adapter: web_admin_mock
+    args: ["dispatch"]
+    produces: ["sj_ready"]
+
+  - id: stage_2_deliver
+    mode: sequential
+    adapter: mobile_driver_mock
+    args: ["deliver"]
+    consumes: ["sj_ready"]
+    produces: ["driver_pod_synced"]
+
+  - id: stage_3_reconcile_flaky
+    mode: sequential
+    adapter: store_pos_mock
+    args: ["fail_if_marker"]
+    consumes: ["driver_pod_synced"]
+    produces: ["ro_confirmed"]

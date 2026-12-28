@@ -1,0 +1,94 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "baton-orch"
+version = "0.2.0"
+description = "BatonOrch — Zero-AI Deterministic Multi-Platform E2E Test Orchestrator Framework (Playwright, Appium, Katalon Studio)"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [
+    { name = "BatonOrch Contributors" },
+]
+keywords = [
+    "test-orchestrator",
+    "e2e",
+    "playwright",
+    "appium",
+    "katalon",
+    "multi-platform",
+    "barrier-sync",
+    "deterministic",
+    "qa",
+    "testing",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Testing",
+    "Topic :: Software Development :: Quality Assurance",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Operating System :: OS Independent",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pydantic>=2.10",
+    "PyYAML>=6.0",
+    "jsonschema[format-nongpl]>=4.23",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.8",
+    "build>=1.2",
+    "twine>=5.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/yuliussmayoru/baton_test_orchestration"
+Repository = "https://github.com/yuliussmayoru/baton_test_orchestration"
+Documentation = "https://github.com/yuliussmayoru/baton_test_orchestration/tree/main/docs"
+Issues = "https://github.com/yuliussmayoru/baton_test_orchestration/issues"
+Changelog = "https://github.com/yuliussmayoru/baton_test_orchestration/blob/main/CHANGELOG.md"
+
+[project.scripts]
+orch = "baton_orch.cli:main"
+baton-orch = "baton_orch.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+baton_orch = [
+    "py.typed",
+    "core/templates/*.html",
+    "templates/sdks/typescript/*.ts",
+    "templates/sdks/groovy/*.groovy",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+ignore = ["E501"]
+
+[tool.pyrefly]
+python-interpreter-path = ".venv/bin/python3"
+project-includes = ["src", "tests"]
+search-path = ["src"]

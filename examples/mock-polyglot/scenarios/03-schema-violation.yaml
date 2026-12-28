@@ -1,0 +1,14 @@
+name: mock-03-schema-violation
+version: "1"
+description: "Verifies deterministic SCHEMA_VIOLATION fast-fail on malformed event payload"
+timeout_ms: 30000
+
+contracts:
+  sj_ready: ../contracts/sj_ready.schema.json
+
+steps:
+  - id: stage_1_bad_emit
+    mode: sequential
+    adapter: web_admin_mock
+    args: ["bad_schema"]
+    produces: ["sj_ready"]

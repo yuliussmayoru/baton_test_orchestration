@@ -1,0 +1,19 @@
+name: mobile_driver_mock
+framework: custom
+cwd: ../runners
+strict_env: true
+passthrough_env: ["MOCK_CLEANUP_LOG"]
+
+preflight:
+  - name: check-runner-exists
+    type: file_exists
+    path: "./mobile_driver_mock.py"
+
+env_projection:
+  DB_NAME: "${ERP_DB_NAME}"
+  TEST_DRIVER_USERNAME: "${MOBILE_DRIVER_USERNAME}"
+  TEST_DRIVER_PASSWORD: { ref: "MOBILE_DRIVER_PASSWORD", secret: true }
+  ORCH_DEFER_CLEANUP: "1"
+
+invoke:
+  command: ["python", "mobile_driver_mock.py"]

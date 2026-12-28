@@ -1,0 +1,20 @@
+name: store_pos_mock
+framework: custom
+cwd: ../runners
+strict_env: true
+passthrough_env: ["MOCK_CLEANUP_LOG", "MOCK_FAIL_MARKER"]
+
+preflight:
+  - name: block-prod-pos-db
+    type: assert_not_matches
+    value: "${STORE_POS_DB_NAME}"
+    pattern: "(?i)(prod|production|live)"
+
+env_projection:
+  BASE_URL: "${STORE_POS_BASE_URL}"
+  DB_NAME: "${STORE_POS_DB_NAME}"
+  DB_PASS: { ref: "STORE_POS_DB_PASS", secret: true }
+  ORCH_DEFER_CLEANUP: "1"
+
+invoke:
+  command: ["python", "store_pos_mock.py"]

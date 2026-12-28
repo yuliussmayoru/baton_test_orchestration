@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["sj_number", "approved_by", "excluded_serials"],
+  "additionalProperties": false,
+  "properties": {
+    "sj_number": { "type": "string", "minLength": 3 },
+    "approved_by": { "type": "string", "minLength": 1 },
+    "excluded_serials": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}

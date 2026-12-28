@@ -1,0 +1,21 @@
+name: web_admin_mock
+framework: custom
+cwd: ../runners
+strict_env: true
+passthrough_env: ["MOCK_CLEANUP_LOG"]
+
+preflight:
+  - name: block-prod-erp-db
+    type: assert_not_matches
+    value: "${ERP_DB_NAME}"
+    pattern: "(?i)(prod|production|live)"
+
+env_projection:
+  BASE_URL: "${WEB_ADMIN_BASE_URL}"
+  DB_NAME: "${ERP_DB_NAME}"
+  DB_PASS: { ref: "ERP_DB_PASS", secret: true }
+  JWT_SECRET: { ref: "MOCK_JWT_SECRET", secret: true }
+  ORCH_DEFER_CLEANUP: "1"
+
+invoke:
+  command: ["python", "web_admin_mock.py"]

@@ -1,0 +1,40 @@
+name: mock-02-bidirectional-barrier
+version: "1"
+description: "Concurrent bidirectional barrier: Mobile Driver requests cancel -> Web Admin approves -> Driver completes POD -> Store POS reconciles"
+timeout_ms: 60000
+
+contracts:
+  sj_ready: ../contracts/sj_ready.schema.json
+  cancel_requested: ../contracts/cancel_requested.schema.json
+  cancel_approved: ../contracts/cancel_approved.schema.json
+  driver_pod_synced: ../contracts/driver_pod_synced.schema.json
+  ro_confirmed: ../contracts/ro_confirmed.schema.json
+
+steps:
+  - id: stage_1_dispatch
+    mode: sequential
+    adapter: web_admin_mock
+    args: ["dispatch"]
+    produces: ["sj_ready"]
+
+  - id: stage_2_bidirectional_cancel
+    mode: concurrent
+    timeout_ms: 30000
+    participants:
+      - id: mobile_driver
+        adapter: mobile_driver_mock
+        args: ["bidirectional_cancel"]
+        consumes: ["sj_ready", "cancel_approved"]
+        produces: ["cancel_requested", "driver_pod_synced"]
+      - id: web_admin
+        adapter: web_admin_mock
+        args: ["approve_cancel"]
+        consumes: ["cancel_requested"]
+        produces: ["cancel_approved"]
+
+  - id: stage_3_store_pos_reconcile
+    mode: sequential
+    adapter: store_pos_mock
+    args: ["reconcile"]
+    consumes: ["driver_pod_synced"]
+    produces: ["ro_confirmed"]

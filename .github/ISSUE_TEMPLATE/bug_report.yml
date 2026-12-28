@@ -1,0 +1,28 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in BatonOrch
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: Clear summary of the bug and which FaultClass or behavior occurred.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. baton.config.py / test_*.py snippet
+        2. Command run (`orch run ...`)
+        3. Observed error / FaultClass
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "OS, Python version, BatonOrch version (`orch --version`), child frameworks"
+    validations:
+      required: true

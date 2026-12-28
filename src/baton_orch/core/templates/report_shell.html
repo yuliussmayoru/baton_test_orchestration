@@ -1,0 +1,1020 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>BatonOrch Replay GUI — __SCENARIO_NAME__ (__RUN_ID__)</title>
+  <style>
+    :root {
+      --bg-light:#f8fafc; --bg-dark:#0b1120;
+      --card-light:#ffffff; --card-dark:#111c33;
+      --panel-light:#f1f5f9; --panel-dark:#090f1d;
+      --border-light:#cbd5e1; --border-dark:#243451;
+      --text-light:#0f172a; --text-dark:#e2e8f0;
+      --muted-light:#475569; --muted-dark:#94a3b8;
+      --accent:#0ea5e9;
+      --bg: var(--bg-dark); --card: var(--card-dark); --panel: var(--panel-dark);
+      --border: var(--border-dark); --text: var(--text-dark); --muted: var(--muted-dark);
+      color-scheme: dark light;
+      accent-color: var(--accent);
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --bg: var(--bg-light); --card: var(--card-light); --panel: var(--panel-light);
+        --border: var(--border-light); --text: var(--text-light); --muted: var(--muted-light);
+      }
+    }
+    @supports (color: light-dark(white, black)) {
+      :root {
+        --bg: light-dark(var(--bg-light), var(--bg-dark));
+        --card: light-dark(var(--card-light), var(--card-dark));
+        --panel: light-dark(var(--panel-light), var(--panel-dark));
+        --border: light-dark(var(--border-light), var(--border-dark));
+        --text: light-dark(var(--text-light), var(--text-dark));
+        --muted: light-dark(var(--muted-light), var(--muted-dark));
+      }
+    }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; line-height: 1.45; }
+    h1, h2, h3 { margin-top: 0; }
+    .header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; background: var(--card); border: 1px solid var(--border); border-left: 6px solid #16a34a; border-radius: 12px; padding: 16px 20px; margin-bottom: 18px; }
+    .meta { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .header-actions { display: flex; align-items: center; gap: 10px; }
+    .btn { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .btn:hover { border-color: var(--accent); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
+    .kpi .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+    .kpi .val { font-size: 20px; font-weight: 700; margin-top: 3px; }
+    .replay-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); gap: 16px; margin-bottom: 18px; align-items: start; }
+    @media (max-width: 1080px) { .replay-grid { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+    .video-shell { background: #020617; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; }
+    .video-shell video { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .no-video { color: #94a3b8; text-align: center; padding: 32px; font-size: 14px; }
+    .scrubber-wrap { margin-top: 12px; }
+    .chapter-bar { position: relative; height: 22px; background: var(--panel); border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+    .ch-seg { position: absolute; top: 0; bottom: 0; border-right: 1px solid var(--bg); opacity: .7; cursor: pointer; }
+    .ch-seg:hover { opacity: 1; }
+    .pin { position: absolute; top: 2px; width: 10px; height: 16px; border-radius: 3px; transform: translateX(-50%); cursor: pointer; border: 1px solid #020617; }
+    .pin.event { background: #f59e0b; }
+    .pin.http { background: #38bdf8; }
+    .pin.db { background: #10b981; }
+    .pin.err { background: #ef4444; }
+    .playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; pointer-events: none; }
+    .chapter-pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+    .chapter-pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 12px; cursor: pointer; }
+    .chapter-pill.active, .chapter-pill:hover { border-color: var(--accent); }
+    .ch-idx { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 999px; background: var(--accent); color: #020617; font-weight: 700; font-size: 11px; }
+    .ch-time { color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+    .scrubber-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 11px; color: var(--muted); margin-top: 8px; }
+    .legend-dot { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+    /* Karaoke-style Live BDD Lyrics Panel */
+    .bdd-lyrics-card { margin-top: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+    .bdd-lyrics-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; padding: 9px 12px; border-bottom: 1px solid var(--border); background: var(--card); }
+    .bdd-lyrics-head h3 { margin: 0; font-size: 13px; display: inline-flex; align-items: center; gap: 8px; }
+    .bdd-lyrics-controls { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--muted); }
+    .bdd-lyrics-controls label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+    .bdd-lyrics-scroll { max-height: 290px; overflow-y: auto; scroll-behavior: smooth; padding: 8px; }
+    .bdd-group-head { position: sticky; top: -8px; z-index: 2; padding: 5px 10px; margin: 4px 0 6px; border-radius: 6px; background: color-mix(in srgb, var(--card) 92%, var(--accent) 8%); border: 1px solid var(--border); font-size: 11px; font-weight: 700; color: var(--text); display: flex; justify-content: space-between; gap: 8px; }
+    .bdd-line { position: relative; width: 100%; display: grid; grid-template-columns: 20px 68px minmax(0, 1fr) auto; gap: 8px; align-items: start; text-align: left; padding: 9px 10px; margin-bottom: 4px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; line-height: 1.38; cursor: pointer; overflow: hidden; transition: color 180ms ease, background 180ms ease, border-color 180ms ease, transform 180ms ease; }
+    .bdd-line:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--text); }
+    .bdd-line.past { color: color-mix(in srgb, var(--text) 62%, var(--muted) 38%); }
+    .bdd-line.failed { border-color: #991b1b; background: color-mix(in srgb, #dc2626 12%, transparent); color: #fca5a5; }
+    .bdd-line.active { color: var(--text); font-weight: 600; background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: color-mix(in srgb, var(--accent) 65%, transparent); }
+    .bdd-progress { position: absolute; inset: auto auto 0 0; height: 3px; width: 0%; background: linear-gradient(90deg, #0ea5e9, #10b981); pointer-events: none; transition: width 90ms linear; }
+    .bdd-ico { font-size: 12px; line-height: 1.5; text-align: center; }
+    .bdd-kw { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 2px 6px; border-radius: 4px; background: color-mix(in srgb, var(--border) 60%, transparent); color: var(--text); text-align: center; margin-top: 1px; }
+    .bdd-line.active .bdd-kw { background: var(--accent); color: #020617; }
+    .bdd-meta { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 4px; font-size: 10px; margin-top: 1px; }
+    .mini-chip { display: inline-block; padding: 1px 6px; border-radius: 999px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; font-weight: 700; }
+    .mini-chip.api { background: #0c4a6e; color: #7dd3fc; }
+    .mini-chip.db { background: #064e3b; color: #6ee7b7; }
+    .bdd-empty { padding: 18px; text-align: center; color: var(--muted); font-size: 12px; }
+    /* Filter toolbar & responsive DB preview table */
+    .filter-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 8px; }
+    .op-chip { border: 1px solid var(--border); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 700; cursor: pointer; }
+    .op-chip.active { border-color: var(--accent); color: var(--text); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+    .filter-input, .filter-select { background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+    .filter-input { flex: 1 1 120px; min-width: 100px; }
+    .stream-list { margin-top: 6px; max-height: 205px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+    .stream-row { width: 100%; display: grid; grid-template-columns: 56px 70px minmax(0, 1fr) auto; gap: 8px; align-items: center; text-align: left; padding: 7px 10px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--text); font-size: 12px; cursor: pointer; }
+    .stream-row:last-child { border-bottom: 0; }
+    .stream-row.active { background: color-mix(in srgb, var(--accent) 18%, transparent); border-left: 3px solid var(--accent); }
+    .stream-row:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+    .tablist { display: flex; overflow-x: auto; border-bottom: 1px solid var(--border); margin-bottom: 12px; scrollbar-width: thin; }
+    .tablist button[role="tab"] { position: relative; flex: none; background: transparent; color: var(--muted); border: 0; padding: 9px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .tablist button[aria-selected="true"] { color: var(--text); }
+    .tablist button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 0; border-block-end: 3px solid var(--accent); }
+    .panel-body { display: flex; flex-direction: column; gap: 10px; }
+    .inspector-box { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .inspector-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; font-weight: 600; }
+    .db-table-wrap { overflow: auto; max-inline-size: 100%; max-block-size: 240px; container-type: inline-size; border: 1px solid var(--border); border-radius: 6px; background: #020617; }
+    .db-table-wrap table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .db-table-wrap thead { position: sticky; inset-block-start: 0; z-index: 1; background: #0f172a; }
+    .db-table-wrap th { color: #7dd3fc; border-bottom: 1px solid #334155; padding: 5px 8px; white-space: nowrap; }
+    .db-table-wrap td { color: #e2e8f0; border-bottom: 1px solid #1e293b; padding: 5px 8px; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+    pre { margin: 0; background: #020617; color: #e2e8f0; padding: 10px; border-radius: 6px; overflow-x: auto; max-height: 260px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .badge.op-select { background: #064e3b; color: #6ee7b7; }
+    .badge.op-insert { background: #0c4a6e; color: #7dd3fc; }
+    .badge.op-update { background: #78350f; color: #fde68a; }
+    .badge.op-delete { background: #7f1d1d; color: #fca5a5; }
+    .badge.op-other { background: #334155; color: #e2e8f0; }
+    .section { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; margin-bottom: 16px; overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { border-bottom: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; }
+    .badge.ok { background: #14532d; color: #86efac; }
+    .badge.fail { background: #7f1d1d; color: #fca5a5; }
+    .badge.warn { background: #78350f; color: #fde68a; }
+    .badge.info { background: #0c4a6e; color: #7dd3fc; }
+    .fault-box { background: #450a0a; border: 1px solid #991b1b; color: #fecaca; padding: 12px 16px; border-radius: 8px; margin-bottom: 16px; }
+    .hint { color: var(--muted); font-size: 11px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1 style="margin:0;">__SCENARIO_NAME__</h1>
+      <div class="meta">
+        Run ID: <code>__RUN_ID__</code> · Started: __STARTED_AT__ · Duration: 0 ms
+         · Video: <code>1920x1080 @ 30fps (1s)</code>
+      </div>
+    </div>
+    <div class="header-actions">
+      <a class="btn" href="report.json" target="_blank">report.json</a>
+      <span class="badge ok" style="font-size:13px;padding:6px 12px;">PASSED</span>
+    </div>
+  </div>
+
+  
+
+  <div class="grid">
+    <div class="kpi"><div class="label">Stages</div><div class="val">0</div></div>
+    <div class="kpi"><div class="label">BDD Steps</div><div class="val" style="color:#38bdf8;">0</div></div>
+    <div class="kpi"><div class="label">API Traces</div><div class="val">0</div></div>
+    <div class="kpi"><div class="label">DB Queries</div><div class="val" style="color:#10b981;">0</div></div>
+    <div class="kpi"><div class="label">Handoff Events</div><div class="val" style="color:#f59e0b;">0</div></div>
+    <div class="kpi"><div class="label">Compensations</div><div class="val">0</div></div>
+  </div>
+
+  <div class="replay-grid">
+    <section class="card" aria-label="Unified Cross-Platform Video Player and Live BDD Lyrics">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <h2 style="margin:0;font-size:16px;">Unified Cross-Platform Replay</h2>
+        <span class="mono" id="clock-readout" style="color:var(--muted);">@ 00:00.0</span>
+      </div>
+      <div class="video-shell">
+        <video id="unified-video" controls preload="metadata" src="__VIDEO_FILE__"></video>
+      </div>
+      <div class="scrubber-wrap">
+        <div class="chapter-bar" id="chapter-bar" title="Click chapter or pin to seek"></div>
+        <div class="scrubber-legend">
+          <span><i class="legend-dot" style="background:#38bdf8;"></i>API Trace</span>
+          <span><i class="legend-dot" style="background:#10b981;"></i>DB Query</span>
+          <span><i class="legend-dot" style="background:#f59e0b;"></i>Handoff Event</span>
+          <span><i class="legend-dot" style="background:#ef4444;"></i>Error</span>
+        </div>
+        <div class="chapter-pills" id="chapter-pills"></div>
+      </div>
+
+      <div class="bdd-lyrics-card" id="bdd-lyrics-panel" aria-label="Live synced BDD steps">
+        <div class="bdd-lyrics-head">
+          <h3>Live BDD Lyrics <span class="badge info" id="bdd-counter">0 / 0</span></h3>
+          <div class="bdd-lyrics-controls">
+            <label><input type="checkbox" id="bdd-autoscroll" checked /> Auto-scroll</label>
+            <label><input type="checkbox" id="bdd-filter-sync" /> Filter Inspector by Step</label>
+          </div>
+        </div>
+        <div class="bdd-lyrics-scroll" id="bdd-lyrics-scroll">
+          <div class="bdd-empty">No BDD step timings captured for this run. Enable the Playwright/Behave BatonOrch step hook to see karaoke-synced Gherkin lyrics.</div>
+        </div>
+      </div>
+
+      <div class="hint">Shortcuts: <code>Space</code> Play/Pause · <code>←</code>/<code>→</code> Prev/Next Pin · <code>↑</code>/<code>↓</code> Prev/Next BDD Step · <code>1–9</code> Jump Chapter</div>
+    </section>
+
+    <aside class="card" aria-label="Live Time-Synced Payload, Database, and Event Inspector">
+      <h2 style="margin:0 0 8px 0;font-size:16px;">Live Time-Synced Inspector</h2>
+      <div class="tablist" role="tablist" aria-label="Inspector views">
+        <button type="button" role="tab" id="tab-api" aria-selected="true">API Req / Res (0)</button>
+        <button type="button" role="tab" id="tab-db" aria-selected="false">DB Queries (0)</button>
+        <button type="button" role="tab" id="tab-event" aria-selected="false">Payload Handoff (0)</button>
+        <button type="button" role="tab" id="tab-timeline" aria-selected="false">Timeline</button>
+      </div>
+
+      <div role="tabpanel" aria-labelledby="tab-api" id="panel-api" tabindex="0">
+        <div class="panel-body">
+          <div class="stream-list" id="api-stream-list" aria-label="API and step traces"></div>
+          <div class="inspector-box">
+            <div class="inspector-head">
+              <span id="api-title">Select or play to inspect API Request / Response</span>
+              <span id="api-status" class="badge info">READY</span>
+            </div>
+            <div id="api-meta" class="mono" style="color:var(--muted);font-size:11px;"></div>
+          </div>
+          <div class="inspector-box">
+            <div class="inspector-head"><span>Request Payload</span><button type="button" class="btn" id="copy-req">Copy</button></div>
+            <pre id="api-req">{}</pre>
+          </div>
+          <div class="inspector-box">
+            <div class="inspector-head"><span>Response Data</span><button type="button" class="btn" id="copy-res">Copy</button></div>
+            <pre id="api-res">{}</pre>
+          </div>
+        </div>
+      </div>
+
+      <div role="tabpanel" aria-labelledby="tab-db" id="panel-db" hidden="until-found">
+        <div class="panel-body">
+          <div class="filter-bar">
+            <button type="button" class="op-chip active" data-op="ALL">ALL</button>
+            <button type="button" class="op-chip" data-op="SELECT">SELECT</button>
+            <button type="button" class="op-chip" data-op="INSERT">INSERT</button>
+            <button type="button" class="op-chip" data-op="UPDATE">UPDATE</button>
+            <button type="button" class="op-chip" data-op="DELETE">DELETE</button>
+            <select class="filter-select" id="db-name-filter" aria-label="Filter by database">
+              <option value="ALL">All DBs</option>
+            </select>
+            <input type="search" class="filter-input" id="db-search" placeholder="Filter table / SQL…" aria-label="Search DB queries" />
+          </div>
+          <div class="stream-list" id="db-stream-list" aria-label="Database SQL queries"></div>
+          <div class="inspector-box">
+            <div class="inspector-head">
+              <span id="db-title">Select or play to inspect SQL interaction</span>
+              <span id="db-op-badge" class="badge op-other">DB</span>
+            </div>
+            <div id="db-meta" class="mono" style="color:var(--muted);font-size:11px;"></div>
+          </div>
+          <div class="inspector-box">
+            <div class="inspector-head"><span>SQL Statement</span><button type="button" class="btn" id="copy-sql">Copy SQL</button></div>
+            <pre id="db-sql">-- No SQL query selected --</pre>
+          </div>
+          <div class="inspector-box">
+            <div class="inspector-head"><span>Bound Parameters (Redacted)</span></div>
+            <pre id="db-params">[]</pre>
+          </div>
+          <div class="inspector-box">
+            <div class="inspector-head"><span id="db-result-label">Result Preview</span></div>
+            <div id="db-result-container"><pre>{}</pre></div>
+          </div>
+        </div>
+      </div>
+
+      <div role="tabpanel" aria-labelledby="tab-event" id="panel-event" hidden="until-found">
+        <div class="panel-body">
+          <div class="stream-list" id="event-stream-list" aria-label="Handoff events"></div>
+          <div class="inspector-box">
+            <div class="inspector-head">
+              <span id="ev-title">No handoff event selected</span>
+              <button type="button" class="btn" id="copy-ev">Copy</button>
+            </div>
+            <div id="ev-meta" class="mono" style="color:var(--muted);font-size:11px;"></div>
+          </div>
+          <div class="inspector-box">
+            <pre id="ev-payload">{}</pre>
+          </div>
+        </div>
+      </div>
+
+      <div role="tabpanel" aria-labelledby="tab-timeline" id="panel-timeline" hidden="until-found">
+        <div class="panel-body" id="sync-timeline" style="max-height:520px;overflow-y:auto;"></div>
+      </div>
+    </aside>
+  </div>
+
+  <div class="section">
+    <h2>Stages &amp; Participants</h2>
+    <table>
+      <thead><tr><th>Stage</th><th>Mode</th><th>Participant</th><th>Status</th><th>Fault</th><th>Exit</th><th>Duration</th><th>Logs</th><th>Error</th></tr></thead>
+      <tbody><tr><td colspan="9">No stages executed</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Handoff Events (JSON Schema Validated, Secrets Redacted)</h2>
+    <table>
+      <thead><tr><th>Event</th><th>Producer</th><th>Video @</th><th>Timestamp</th><th>Payload</th></tr></thead>
+      <tbody><tr><td colspan="5">No events emitted</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Beginning Condition Verification Gates</h2>
+    <table>
+      <thead><tr><th>Stage</th><th>Source Contract</th><th>Mode</th><th>Field</th><th>Operator</th><th>Expected (Upstream)</th><th>Actual (Downstream)</th><th>Status</th></tr></thead>
+      <tbody><tr><td colspan="8">No beginning conditions evaluated</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Preflight Checks</h2>
+    <table>
+      <thead><tr><th>Adapter</th><th>Check</th><th>Status</th><th>Duration</th><th>Message</th></tr></thead>
+      <tbody><tr><td colspan="5">No preflight checks</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Artifacts</h2>
+    <table>
+      <thead><tr><th>Kind</th><th>Label</th><th>Owner</th><th>Size</th><th>File</th></tr></thead>
+      <tbody><tr><td colspan="5">No artifacts attached</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Saga Compensations (LIFO)</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Owner</th><th>Resource</th><th>Status</th><th>Error</th></tr></thead>
+      <tbody><tr><td colspan="5">No compensations registered</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="section">
+    <h2>Unified Chronological Timeline</h2>
+    <table>
+      <thead><tr><th>Timestamp</th><th>Type</th><th>Stage / Participant</th><th>Fault</th><th>Message</th></tr></thead>
+      <tbody><tr><td colspan="5">Empty timeline</td></tr></tbody>
+    </table>
+  </div>
+
+  <script type="application/json" id="baton-orch-replay-data">{"run_id":"__RUN_ID__","has_video":true,"video_file":"__VIDEO_FILE__","duration_sec":1,"width":1920,"height":1080,"chapters":[],"bdd_steps":[],"events":[],"traces":[],"timeline":[]}</script>
+  <script>
+    (function () {
+      const data = JSON.parse(document.getElementById('baton-orch-replay-data').textContent || '{}');
+      const video = document.getElementById('unified-video');
+      const clockEl = document.getElementById('clock-readout');
+      const barEl = document.getElementById('chapter-bar');
+      const bddScrollEl = document.getElementById('bdd-lyrics-scroll');
+      const bddCounterEl = document.getElementById('bdd-counter');
+      const autoScrollChk = document.getElementById('bdd-autoscroll');
+      const filterSyncChk = document.getElementById('bdd-filter-sync');
+      const apiListEl = document.getElementById('api-stream-list');
+      const dbListEl = document.getElementById('db-stream-list');
+      const evListEl = document.getElementById('event-stream-list');
+      const dbNameFilter = document.getElementById('db-name-filter');
+      const dbSearchInput = document.getElementById('db-search');
+      const opChips = Array.from(document.querySelectorAll('.op-chip'));
+      const chapterPills = Array.from(document.querySelectorAll('.chapter-pill'));
+      const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+      const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
+
+      function fmt(sec) {
+        if (typeof sec !== 'number' || !Number.isFinite(sec) || sec < 0) return '--:--';
+        const m = Math.floor(sec / 60);
+        const s = Math.floor(sec % 60);
+        const d = Math.floor((sec - Math.floor(sec)) * 10);
+        return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') + '.' + d;
+      }
+
+      function pretty(v) {
+        if (v === null || v === undefined) return 'null';
+        if (typeof v === 'string') {
+          try { return JSON.stringify(JSON.parse(v), null, 2); } catch { return v; }
+        }
+        try { return JSON.stringify(v, null, 2); } catch { return String(v); }
+      }
+
+      function opClass(op) {
+        const u = String(op || '').toUpperCase();
+        if (u === 'SELECT') return 'op-select';
+        if (u === 'INSERT') return 'op-insert';
+        if (u === 'UPDATE') return 'op-update';
+        if (u === 'DELETE') return 'op-delete';
+        return 'op-other';
+      }
+
+      // Accessible Tabs + hidden="until-found" sync
+      function selectTab(targetTab) {
+        tabs.forEach((tab) => {
+          const active = tab === targetTab;
+          tab.setAttribute('aria-selected', String(active));
+          tab.tabIndex = active ? 0 : -1;
+          const panel = panels.find((p) => p.getAttribute('aria-labelledby') === tab.id);
+          if (panel) {
+            if (active) {
+              panel.removeAttribute('hidden');
+              panel.tabIndex = 0;
+            } else {
+              panel.setAttribute('hidden', 'until-found');
+              panel.removeAttribute('tabindex');
+            }
+          }
+        });
+      }
+      tabs.forEach((tab, idx) => {
+        tab.tabIndex = idx === 0 ? 0 : -1;
+        tab.addEventListener('click', () => selectTab(tab));
+        tab.addEventListener('keydown', (e) => {
+          if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+            e.preventDefault();
+            const nextIdx = (idx + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+            tabs[nextIdx].focus();
+            selectTab(tabs[nextIdx]);
+          }
+        });
+      });
+      panels.forEach((panel) => {
+        panel.addEventListener('beforematch', () => {
+          const tab = document.getElementById(panel.getAttribute('aria-labelledby'));
+          if (tab) selectTab(tab);
+        });
+      });
+
+      const bddSteps = Array.isArray(data.bdd_steps) ? data.bdd_steps : [];
+      const apiTraces = (data.traces || []).filter((t) => t.kind !== 'db');
+      const dbTraces = (data.traces || []).filter((t) => t.kind === 'db');
+      const handoffEvents = data.events || [];
+
+      // Populate DB name dropdown
+      const uniqueDbs = Array.from(new Set(dbTraces.map((t) => t.db_name).filter(Boolean))).sort();
+      uniqueDbs.forEach((name) => {
+        const opt = document.createElement('option');
+        opt.value = name;
+        opt.textContent = name;
+        dbNameFilter.appendChild(opt);
+      });
+
+      // Match trace belonging to a BDD step by ISO timestamp span (fallback to video offset)
+      function traceInStep(tr, step) {
+        if (!step || tr.stage_id !== step.stage_id) return false;
+        const ts = Date.parse(tr.timestamp || '');
+        const s = Date.parse(step.started_at || '');
+        const e = step.ended_at ? Date.parse(step.ended_at) : NaN;
+        if (Number.isFinite(ts) && Number.isFinite(s) && Number.isFinite(e)) {
+          return ts >= s - 150 && ts <= e + 150;
+        }
+        if (typeof tr.video_offset_sec === 'number' && typeof step.video_start_sec === 'number') {
+          const endSec = typeof step.video_end_sec === 'number' ? step.video_end_sec : step.video_start_sec;
+          return tr.video_offset_sec >= step.video_start_sec - 0.15 && tr.video_offset_sec <= endSec + 0.15;
+        }
+        return false;
+      }
+
+      // Merge events & traces into chronological pins
+      const allItems = [
+        ...handoffEvents.map((e) => ({ ...e, _type: 'event', _label: 'EMIT ' + e.event })),
+        ...apiTraces.map((t) => ({ ...t, _type: 'api', _label: (t.method ? t.method + ' ' : '') + t.label })),
+        ...dbTraces.map((t) => ({ ...t, _type: 'db', _label: (t.db_operation || 'DB') + ' ' + (t.db_table || t.label) })),
+      ].sort((a, b) => String(a.timestamp).localeCompare(String(b.timestamp)));
+
+      const totalDur = Math.max(1, data.duration_sec || 1);
+      const chColors = ['#0284c7', '#7c3aed', '#0d9488', '#db2777', '#ea580c'];
+
+      // Draw chapter segments on scrubber bar
+      (data.chapters || []).forEach((ch, idx) => {
+        const seg = document.createElement('div');
+        seg.className = 'ch-seg';
+        seg.style.left = (ch.start_sec / totalDur * 100) + '%';
+        seg.style.width = Math.max(1, (ch.duration_sec / totalDur * 100)) + '%';
+        seg.style.background = chColors[idx % chColors.length];
+        seg.title = ch.index + ': ' + ch.label + ' (' + fmt(ch.start_sec) + ')';
+        seg.addEventListener('click', () => seekTo(ch.start_sec));
+        barEl.appendChild(seg);
+      });
+
+      // Draw clickable pins on scrubber bar (cyan=API, emerald=DB, amber=event, red=error)
+      allItems.forEach((item, idx) => {
+        if (typeof item.video_offset_sec !== 'number') return;
+        const pin = document.createElement('div');
+        const pinKind = item._type === 'event' ? 'event' : (item.status_code >= 400 ? 'err' : (item._type === 'db' ? 'db' : 'http'));
+        pin.className = 'pin ' + pinKind;
+        pin.style.left = Math.min(99, Math.max(1, item.video_offset_sec / totalDur * 100)) + '%';
+        pin.title = fmt(item.video_offset_sec) + ' — ' + item._label;
+        pin.addEventListener('click', (e) => { e.stopPropagation(); activateItem(idx, true); });
+        barEl.appendChild(pin);
+      });
+
+      const playhead = document.createElement('div');
+      playhead.className = 'playhead';
+      playhead.style.left = '0%';
+      barEl.appendChild(playhead);
+
+      // Build Karaoke-Style BDD Lyrics DOM
+      let manualScrollPauseUntil = 0;
+      let activeBddIdx = -1;
+      const bddButtons = [];
+      const bddProgressBars = [];
+      const bddIcons = [];
+
+      if (bddSteps.length > 0 && bddScrollEl) {
+        let lastGroupKey = '';
+        bddSteps.forEach((step, idx) => {
+          const groupKey = step.stage_id + '::' + step.scenario_name;
+          if (groupKey !== lastGroupKey) {
+            lastGroupKey = groupKey;
+            const gh = document.createElement('div');
+            gh.className = 'bdd-group-head';
+            const titleSpan = document.createElement('span');
+            titleSpan.textContent = (step.feature_name ? step.feature_name + ' · ' : '') + (step.scenario_name || step.stage_id);
+            const stageSpan = document.createElement('span');
+            stageSpan.className = 'mono';
+            stageSpan.style.color = 'var(--muted)';
+            stageSpan.textContent = step.stage_id;
+            gh.append(titleSpan, stageSpan);
+            bddScrollEl.appendChild(gh);
+          }
+
+          const apiCount = apiTraces.filter((t) => traceInStep(t, step)).length;
+          const dbCount = dbTraces.filter((t) => traceInStep(t, step)).length;
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'bdd-line' + (step.status === 'failed' ? ' failed' : '');
+          btn.dataset.idx = String(idx);
+
+          const ico = document.createElement('span');
+          ico.className = 'bdd-ico';
+          ico.textContent = step.status === 'failed' ? '✕' : '○';
+
+          const kw = document.createElement('span');
+          kw.className = 'bdd-kw';
+          kw.textContent = step.keyword || 'STEP';
+
+          const txtWrap = document.createElement('span');
+          const txtMain = document.createElement('span');
+          txtMain.textContent = step.text;
+          txtWrap.appendChild(txtMain);
+          if (step.error) {
+            const errEl = document.createElement('div');
+            errEl.style.fontSize = '11px';
+            errEl.style.color = '#fca5a5';
+            errEl.style.marginTop = '2px';
+            errEl.textContent = step.error;
+            txtWrap.appendChild(errEl);
+          }
+
+          const meta = document.createElement('span');
+          meta.className = 'bdd-meta';
+          if (apiCount > 0) {
+            const c = document.createElement('span');
+            c.className = 'mini-chip api';
+            c.textContent = apiCount + ' API';
+            meta.appendChild(c);
+          }
+          if (dbCount > 0) {
+            const c = document.createElement('span');
+            c.className = 'mini-chip db';
+            c.textContent = dbCount + ' DB';
+            meta.appendChild(c);
+          }
+          const tSpan = document.createElement('span');
+          tSpan.className = 'mono';
+          tSpan.style.color = 'var(--muted)';
+          tSpan.textContent = fmt(step.video_start_sec);
+          meta.appendChild(tSpan);
+
+          const prog = document.createElement('span');
+          prog.className = 'bdd-progress';
+
+          btn.append(ico, kw, txtWrap, meta, prog);
+          btn.addEventListener('click', () => {
+            setActiveBddStep(idx, false);
+            if (typeof step.video_start_sec === 'number') {
+              seekTo(step.video_start_sec);
+            }
+            if (filterSyncChk && filterSyncChk.checked) {
+              renderApiList();
+              renderDbList();
+            }
+          });
+
+          bddScrollEl.appendChild(btn);
+          bddButtons.push(btn);
+          bddProgressBars.push(prog);
+          bddIcons.push(ico);
+        });
+
+        bddScrollEl.addEventListener('wheel', () => { manualScrollPauseUntil = Date.now() + 5000; }, { passive: true });
+        bddScrollEl.addEventListener('touchstart', () => { manualScrollPauseUntil = Date.now() + 5000; }, { passive: true });
+      }
+
+      function setActiveBddStep(idx, allowAutoScroll) {
+        activeBddIdx = idx;
+        if (bddCounterEl) {
+          bddCounterEl.textContent = (idx >= 0 ? idx + 1 : 0) + ' / ' + bddSteps.length;
+        }
+        bddButtons.forEach((btn, i) => {
+          const step = bddSteps[i];
+          const isActive = i === idx;
+          const isPast = idx >= 0 && i < idx;
+          btn.classList.toggle('active', isActive);
+          btn.classList.toggle('past', isPast);
+          const ico = bddIcons[i];
+          if (step.status === 'failed') ico.textContent = '✕';
+          else if (isActive) ico.textContent = '▶';
+          else if (isPast) ico.textContent = '✓';
+          else ico.textContent = '○';
+          if (!isActive) {
+            bddProgressBars[i].style.width = isPast ? '100%' : '0%';
+          }
+        });
+        if (allowAutoScroll && idx >= 0 && autoScrollChk && autoScrollChk.checked && Date.now() >= manualScrollPauseUntil) {
+          bddButtons[idx].scrollIntoView({ behavior: 'smooth', block: 'center', container: 'nearest' });
+        }
+        if (filterSyncChk && filterSyncChk.checked) {
+          renderApiList();
+          renderDbList();
+        }
+      }
+
+      // Render API list
+      let selectedApiId = apiTraces[0]?.id || null;
+      let selectedDbId = dbTraces[0]?.id || null;
+      let selectedEvId = handoffEvents[0]?.id || null;
+      let dbOpFilter = 'ALL';
+
+      function renderApiList() {
+        apiListEl.replaceChildren();
+        const activeStep = (filterSyncChk && filterSyncChk.checked && activeBddIdx >= 0) ? bddSteps[activeBddIdx] : null;
+        const rows = activeStep ? apiTraces.filter((t) => traceInStep(t, activeStep)) : apiTraces;
+        if (rows.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'bdd-empty';
+          empty.textContent = activeStep ? 'No API traces during this BDD step.' : 'No API traces recorded.';
+          apiListEl.appendChild(empty);
+          return;
+        }
+        rows.forEach((tr) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'stream-row' + (tr.id === selectedApiId ? ' active' : '');
+          const cTime = document.createElement('span'); cTime.className = 'mono'; cTime.style.color = 'var(--muted)'; cTime.textContent = fmt(tr.video_offset_sec);
+          const cBadge = document.createElement('span'); cBadge.className = 'badge ' + (tr.status_code >= 400 ? 'fail' : 'info'); cBadge.textContent = tr.status_code ? String(tr.status_code) : String(tr.kind).toUpperCase();
+          const cLabel = document.createElement('span'); cLabel.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'; cLabel.textContent = (tr.method ? tr.method + ' ' : '') + tr.label;
+          const cDur = document.createElement('span'); cDur.className = 'mono'; cDur.style.cssText = 'color:var(--muted);font-size:11px;'; cDur.textContent = tr.duration_ms != null ? tr.duration_ms + 'ms' : '';
+          btn.append(cTime, cBadge, cLabel, cDur);
+          btn.addEventListener('click', () => {
+            selectedApiId = tr.id;
+            showTrace(tr);
+            renderApiList();
+            if (typeof tr.video_offset_sec === 'number') seekTo(tr.video_offset_sec);
+          });
+          apiListEl.appendChild(btn);
+        });
+      }
+
+      function renderDbList() {
+        dbListEl.replaceChildren();
+        const activeStep = (filterSyncChk && filterSyncChk.checked && activeBddIdx >= 0) ? bddSteps[activeBddIdx] : null;
+        const dbSel = dbNameFilter.value || 'ALL';
+        const q = (dbSearchInput.value || '').trim().toLowerCase();
+        const rows = dbTraces.filter((tr) => {
+          if (activeStep && !traceInStep(tr, activeStep)) return false;
+          if (dbOpFilter !== 'ALL' && String(tr.db_operation || '').toUpperCase() !== dbOpFilter) return false;
+          if (dbSel !== 'ALL' && tr.db_name !== dbSel) return false;
+          if (q && !(String(tr.db_table || '') + ' ' + String(tr.sql || '') + ' ' + String(tr.label || '')).toLowerCase().includes(q)) return false;
+          return true;
+        });
+        if (rows.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'bdd-empty';
+          empty.textContent = 'No DB queries match the current filter.';
+          dbListEl.appendChild(empty);
+          return;
+        }
+        rows.forEach((tr) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'stream-row' + (tr.id === selectedDbId ? ' active' : '');
+          const cTime = document.createElement('span'); cTime.className = 'mono'; cTime.style.color = 'var(--muted)'; cTime.textContent = fmt(tr.video_offset_sec);
+          const cBadge = document.createElement('span'); cBadge.className = 'badge ' + opClass(tr.db_operation); cBadge.textContent = tr.db_operation || 'DB';
+          const cLabel = document.createElement('span'); cLabel.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'; cLabel.textContent = (tr.db_name ? tr.db_name + '.' : '') + (tr.db_table || tr.label);
+          const cCount = document.createElement('span'); cCount.className = 'mono'; cCount.style.cssText = 'color:var(--muted);font-size:11px;';
+          cCount.textContent = tr.row_count != null ? tr.row_count + 'r' : (tr.affected_rows != null ? tr.affected_rows + 'a' : '');
+          btn.append(cTime, cBadge, cLabel, cCount);
+          btn.addEventListener('click', () => {
+            selectedDbId = tr.id;
+            showDbTrace(tr);
+            renderDbList();
+            if (typeof tr.video_offset_sec === 'number') seekTo(tr.video_offset_sec);
+          });
+          dbListEl.appendChild(btn);
+        });
+      }
+
+      function renderEventList() {
+        evListEl.replaceChildren();
+        if (handoffEvents.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'bdd-empty';
+          empty.textContent = 'No handoff events emitted.';
+          evListEl.appendChild(empty);
+          return;
+        }
+        handoffEvents.forEach((ev) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'stream-row' + (ev.id === selectedEvId ? ' active' : '');
+          const cTime = document.createElement('span'); cTime.className = 'mono'; cTime.style.color = 'var(--muted)'; cTime.textContent = fmt(ev.video_offset_sec);
+          const cBadge = document.createElement('span'); cBadge.className = 'badge warn'; cBadge.textContent = 'EVENT';
+          const cLabel = document.createElement('span'); cLabel.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;'; cLabel.textContent = 'EMIT ' + ev.event;
+          const cOwner = document.createElement('span'); cOwner.style.cssText = 'color:var(--muted);font-size:11px;'; cOwner.textContent = ev.participant || ev.stage_id;
+          btn.append(cTime, cBadge, cLabel, cOwner);
+          btn.addEventListener('click', () => {
+            selectedEvId = ev.id;
+            showEvent(ev);
+            renderEventList();
+            if (typeof ev.video_offset_sec === 'number') seekTo(ev.video_offset_sec);
+          });
+          evListEl.appendChild(btn);
+        });
+      }
+
+      opChips.forEach((chip) => {
+        chip.addEventListener('click', () => {
+          dbOpFilter = chip.dataset.op || 'ALL';
+          opChips.forEach((c) => c.classList.toggle('active', c === chip));
+          renderDbList();
+        });
+      });
+      dbNameFilter.addEventListener('change', renderDbList);
+      dbSearchInput.addEventListener('input', renderDbList);
+      if (filterSyncChk) {
+        filterSyncChk.addEventListener('change', () => {
+          renderApiList();
+          renderDbList();
+        });
+      }
+
+      // Render mini timeline in tab 4
+      const syncTimeline = document.getElementById('sync-timeline');
+      (data.timeline || []).forEach((t) => {
+        const box = document.createElement('div');
+        box.className = 'inspector-box';
+        const head = document.createElement('div');
+        head.className = 'inspector-head';
+        const left = document.createElement('code');
+        left.textContent = t.type;
+        const right = document.createElement('span');
+        right.className = 'mono';
+        right.style.color = 'var(--muted)';
+        right.textContent = (t.timestamp || '').slice(11, 23);
+        head.append(left, right);
+        const msg = document.createElement('div');
+        msg.style.fontSize = '12px';
+        msg.textContent = t.message || '';
+        box.append(head, msg);
+        syncTimeline.appendChild(box);
+      });
+
+      let activeIdx = -1;
+      function showEvent(ev) {
+        document.getElementById('ev-title').textContent = 'EMIT ' + ev.event;
+        document.getElementById('ev-meta').textContent =
+          (ev.stage_id || '') + ' / ' + (ev.participant || '') + ' · @ ' + fmt(ev.video_offset_sec) + ' · ' + (ev.timestamp || '');
+        document.getElementById('ev-payload').textContent = pretty(ev.payload);
+      }
+
+      function showTrace(tr) {
+        document.getElementById('api-title').textContent = (tr.method ? tr.method + ' ' : '') + tr.label;
+        const st = document.getElementById('api-status');
+        st.textContent = tr.status_code ? ('HTTP ' + tr.status_code) : String(tr.kind).toUpperCase();
+        st.className = 'badge ' + (tr.status_code >= 400 ? 'fail' : (tr.status_code ? 'ok' : 'info'));
+        document.getElementById('api-meta').textContent =
+          (tr.url || '') + (tr.duration_ms != null ? ' · ' + tr.duration_ms + 'ms' : '') + ' · ' + (tr.participant || '') + ' · @ ' + fmt(tr.video_offset_sec);
+        document.getElementById('api-req').textContent = pretty(tr.request);
+        document.getElementById('api-res').textContent = pretty(tr.response);
+      }
+
+      function showDbTrace(tr) {
+        document.getElementById('db-title').textContent = (tr.db_name ? tr.db_name + '.' : '') + (tr.db_table || tr.label);
+        const badge = document.getElementById('db-op-badge');
+        badge.textContent = tr.db_operation || 'DB';
+        badge.className = 'badge ' + opClass(tr.db_operation);
+        const counts = [];
+        if (tr.row_count != null) counts.push(tr.row_count + ' row(s)');
+        if (tr.affected_rows != null) counts.push(tr.affected_rows + ' affected');
+        if (tr.duration_ms != null) counts.push(tr.duration_ms + 'ms');
+        document.getElementById('db-meta').textContent =
+          [tr.stage_id, tr.participant, ...counts, '@ ' + fmt(tr.video_offset_sec)].filter(Boolean).join(' · ');
+        document.getElementById('db-sql').textContent = tr.sql || tr.label || '';
+        const params = (tr.request && typeof tr.request === 'object' && 'params' in tr.request) ? tr.request.params : tr.request;
+        document.getElementById('db-params').textContent = pretty(params ?? []);
+
+        const container = document.getElementById('db-result-container');
+        const label = document.getElementById('db-result-label');
+        container.replaceChildren();
+        const sampleRows = (tr.response && typeof tr.response === 'object' && Array.isArray(tr.response.rows))
+          ? tr.response.rows
+          : (Array.isArray(tr.response) ? tr.response : null);
+        if (sampleRows && sampleRows.length > 0 && sampleRows[0] && typeof sampleRows[0] === 'object') {
+          label.textContent = 'Result Preview (' + sampleRows.length + ' sample row(s)' + (tr.row_count != null && tr.row_count > sampleRows.length ? ' of ' + tr.row_count : '') + ')';
+          const wrap = document.createElement('div');
+          wrap.className = 'db-table-wrap';
+          wrap.setAttribute('tabindex', '0');
+          wrap.setAttribute('role', 'region');
+          wrap.setAttribute('aria-label', 'SQL result sample rows');
+          const tbl = document.createElement('table');
+          const cols = Array.from(new Set(sampleRows.flatMap((r) => Object.keys(r || {}))));
+          const thead = document.createElement('thead');
+          const hr = document.createElement('tr');
+          cols.forEach((c) => { const th = document.createElement('th'); th.textContent = c; hr.appendChild(th); });
+          thead.appendChild(hr);
+          const tbody = document.createElement('tbody');
+          sampleRows.forEach((r) => {
+            const trEl = document.createElement('tr');
+            cols.forEach((c) => {
+              const td = document.createElement('td');
+              const val = r ? r[c] : null;
+              td.textContent = val === null || val === undefined ? 'NULL' : (typeof val === 'object' ? JSON.stringify(val) : String(val));
+              td.title = td.textContent;
+              trEl.appendChild(td);
+            });
+            tbody.appendChild(trEl);
+          });
+          tbl.append(thead, tbody);
+          wrap.appendChild(tbl);
+          container.appendChild(wrap);
+        } else {
+          label.textContent = 'Result Preview';
+          const pre = document.createElement('pre');
+          pre.textContent = pretty(tr.response ?? {});
+          container.appendChild(pre);
+        }
+      }
+
+      function activateItem(idx, seekVideo) {
+        if (idx < 0 || idx >= allItems.length) return;
+        activeIdx = idx;
+        const item = allItems[idx];
+        if (item._type === 'event') {
+          selectedEvId = item.id;
+          showEvent(item);
+          renderEventList();
+          if (seekVideo) selectTab(document.getElementById('tab-event'));
+        } else if (item._type === 'db') {
+          selectedDbId = item.id;
+          showDbTrace(item);
+          renderDbList();
+          if (seekVideo) selectTab(document.getElementById('tab-db'));
+        } else {
+          selectedApiId = item.id;
+          showTrace(item);
+          renderApiList();
+          if (seekVideo) selectTab(document.getElementById('tab-api'));
+        }
+        if (seekVideo && typeof item.video_offset_sec === 'number') {
+          seekTo(item.video_offset_sec);
+        }
+      }
+
+      function seekTo(sec) {
+        if (!video) return;
+        video.currentTime = Math.max(0, Math.min(video.duration || totalDur, sec));
+        clockEl.textContent = '@ ' + fmt(video.currentTime);
+        playhead.style.left = Math.min(100, (video.currentTime / totalDur) * 100) + '%';
+        syncToVideoTime();
+      }
+
+      chapterPills.forEach((pill) => {
+        pill.addEventListener('click', () => seekTo(Number(pill.dataset.seek || '0')));
+      });
+
+      // Live real-time sync with video.currentTime
+      let rafPending = false;
+      function syncToVideoTime() {
+        rafPending = false;
+        if (!video) return;
+        const t = video.currentTime || 0;
+        clockEl.textContent = '@ ' + fmt(t);
+        playhead.style.left = Math.min(100, (t / totalDur) * 100) + '%';
+
+        // Highlight active chapter pill
+        chapterPills.forEach((pill, i) => {
+          const ch = (data.chapters || [])[i];
+          const isActive = ch && t >= ch.start_sec - 0.1 && t <= ch.end_sec + 0.1;
+          pill.classList.toggle('active', Boolean(isActive));
+        });
+
+        // Karaoke BDD lyrics highlight & progress sweep
+        if (bddSteps.length > 0) {
+          let foundStep = -1;
+          for (let i = 0; i < bddSteps.length; i++) {
+            const s = bddSteps[i];
+            if (typeof s.video_start_sec !== 'number') continue;
+            const endSec = typeof s.video_end_sec === 'number' ? s.video_end_sec : s.video_start_sec;
+            if (t >= s.video_start_sec - 0.1 && t <= endSec + 0.15) {
+              foundStep = i;
+              break;
+            }
+            if (t >= s.video_start_sec - 0.1) foundStep = i;
+          }
+          if (foundStep !== activeBddIdx) {
+            setActiveBddStep(foundStep, !video.paused || t > 0);
+          }
+          if (foundStep >= 0) {
+            const st = bddSteps[foundStep];
+            const span = Math.max(0.2, (st.video_end_sec || st.video_start_sec) - st.video_start_sec);
+            const pct = Math.max(0, Math.min(100, ((t - st.video_start_sec) / span) * 100));
+            bddProgressBars[foundStep].style.width = pct.toFixed(1) + '%';
+          }
+        }
+
+        // Sync latest API trace, DB trace, & Event at or before current video second
+        let latestIdx = -1;
+        let latestEv = null;
+        let latestApi = null;
+        let latestDb = null;
+        for (let i = 0; i < allItems.length; i++) {
+          const it = allItems[i];
+          if (typeof it.video_offset_sec === 'number' && it.video_offset_sec <= t + 0.25) {
+            latestIdx = i;
+            if (it._type === 'event') latestEv = it;
+            else if (it._type === 'db') latestDb = it;
+            else latestApi = it;
+          }
+        }
+        if (latestEv && latestEv.id !== selectedEvId) {
+          selectedEvId = latestEv.id;
+          showEvent(latestEv);
+          renderEventList();
+        }
+        if (latestApi && latestApi.id !== selectedApiId) {
+          selectedApiId = latestApi.id;
+          showTrace(latestApi);
+          renderApiList();
+        }
+        if (latestDb && latestDb.id !== selectedDbId) {
+          selectedDbId = latestDb.id;
+          showDbTrace(latestDb);
+          renderDbList();
+        }
+        if (latestIdx !== -1) activeIdx = latestIdx;
+      }
+
+      if (video) {
+        const scheduleSync = () => {
+          if (!rafPending) {
+            rafPending = true;
+            requestAnimationFrame(syncToVideoTime);
+          }
+        };
+        video.addEventListener('timeupdate', scheduleSync);
+        video.addEventListener('seeked', scheduleSync);
+        video.addEventListener('play', () => { manualScrollPauseUntil = 0; scheduleSync(); });
+      }
+
+      // Copy buttons
+      function bindCopy(btnId, sourceId) {
+        const btn = document.getElementById(btnId);
+        if (!btn) return;
+        btn.addEventListener('click', async () => {
+          const txt = document.getElementById(sourceId).textContent || '';
+          try {
+            await navigator.clipboard.writeText(txt);
+            const orig = btn.textContent;
+            btn.textContent = 'Copied!';
+            setTimeout(() => { btn.textContent = orig; }, 900);
+          } catch {}
+        });
+      }
+      bindCopy('copy-req', 'api-req');
+      bindCopy('copy-res', 'api-res');
+      bindCopy('copy-sql', 'db-sql');
+      bindCopy('copy-ev', 'ev-payload');
+
+      // Keyboard shortcuts
+      document.addEventListener('keydown', (e) => {
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target && e.target.tagName) || '')) return;
+        if (e.code === 'Space' && video) {
+          e.preventDefault();
+          if (video.paused) video.play(); else video.pause();
+        } else if (e.key === 'ArrowRight' && allItems.length > 0 && document.activeElement?.getAttribute('role') !== 'tab') {
+          activateItem(Math.min(allItems.length - 1, activeIdx + 1), true);
+        } else if (e.key === 'ArrowLeft' && allItems.length > 0 && document.activeElement?.getAttribute('role') !== 'tab') {
+          activateItem(Math.max(0, activeIdx - 1), true);
+        } else if (e.key === 'ArrowDown' && bddSteps.length > 0) {
+          e.preventDefault();
+          const next = Math.min(bddSteps.length - 1, activeBddIdx + 1);
+          setActiveBddStep(next, true);
+          if (typeof bddSteps[next].video_start_sec === 'number') seekTo(bddSteps[next].video_start_sec);
+        } else if (e.key === 'ArrowUp' && bddSteps.length > 0) {
+          e.preventDefault();
+          const prev = Math.max(0, activeBddIdx - 1);
+          setActiveBddStep(prev, true);
+          if (typeof bddSteps[prev].video_start_sec === 'number') seekTo(bddSteps[prev].video_start_sec);
+        } else if (/^[1-9]$/.test(e.key)) {
+          const ch = (data.chapters || [])[Number(e.key) - 1];
+          if (ch) seekTo(ch.start_sec);
+        }
+      });
+
+      // Seed initial inspector views
+      renderApiList();
+      renderDbList();
+      renderEventList();
+      if (apiTraces.length > 0) showTrace(apiTraces[0]);
+      if (dbTraces.length > 0) showDbTrace(dbTraces[0]);
+      if (handoffEvents.length > 0) showEvent(handoffEvents[0]);
+      if (bddSteps.length > 0) setActiveBddStep(0, false);
+      if (allItems.length > 0) activeIdx = 0;
+    })();
+  </script>
+</body>
+</html>

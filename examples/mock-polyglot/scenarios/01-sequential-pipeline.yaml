@@ -1,0 +1,33 @@
+name: mock-01-sequential-pipeline
+version: "1"
+description: "Sequential 3-app pipeline with env isolation, secret redaction, and LIFO Saga cleanup"
+timeout_ms: 60000
+locks:
+  - mock_device_1
+  - mock_store_1
+
+contracts:
+  sj_ready: ../contracts/sj_ready.schema.json
+  driver_pod_synced: ../contracts/driver_pod_synced.schema.json
+  ro_confirmed: ../contracts/ro_confirmed.schema.json
+
+steps:
+  - id: stage_1_web_admin_dispatch
+    mode: sequential
+    adapter: web_admin_mock
+    args: ["dispatch"]
+    produces: ["sj_ready"]
+
+  - id: stage_2_mobile_driver_deliver
+    mode: sequential
+    adapter: mobile_driver_mock
+    args: ["deliver"]
+    consumes: ["sj_ready"]
+    produces: ["driver_pod_synced"]
+
+  - id: stage_3_store_pos_reconcile
+    mode: sequential
+    adapter: store_pos_mock
+    args: ["reconcile"]
+    consumes: ["driver_pod_synced"]
+    produces: ["ro_confirmed"]

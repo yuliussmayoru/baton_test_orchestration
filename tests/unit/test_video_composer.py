@@ -30,16 +30,17 @@ def _tmp_dir(prefix: str) -> Path:
 
 
 def _gen_clip(out_path: Path, size: str, color: str, duration_sec: float) -> None:
+    safe_color = "0x" + color[1:] if color.startswith("#") else color
     res = run_process_in_group(
         command=[
-            "ffmpeg", "-y", "-f", "lavfi",
-            "-i", f"color=c={color}:s={size}:d={duration_sec}:r=30",
+            "ffmpeg", "-y", "-nostdin", "-f", "lavfi",
+            "-i", f"color=c={safe_color}:s={size}:d={duration_sec}:r=30",
             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast",
             str(out_path),
         ],
         cwd=out_path.parent,
         env=dict(os.environ),
-        timeout_ms=20000,
+        timeout_ms=30000,
     )
     assert res.exit_code == 0, f"ffmpeg clip failed: {res.stderr}"
 
@@ -182,6 +183,28 @@ def test_video_composer_merges_segmented_clips_for_same_participant():
     assert "2 segments" in ch["label"]
     # Late trace maps into the second segment portion of the single chapter
     assert traces[0]["video_offset_sec"] > ch["start_sec"] + 1.5
+    assert probe_video_dimensions(res.composition["output_path"]) == (1920, 1080)
+
+
+def test_video_composer_works_without_drawtext_filter(monkeypatch):
+    import baton_orch.core.video_composer as vc
+
+    monkeypatch.setattr(vc, "_ffmpeg_supports_drawtext", lambda: False)
+    d = _tmp_dir("orch-vid-nodraw-")
+    clip = d / "web.mp4"
+    _gen_clip(clip, "1920x1080", "#1d4ed8", 1.0)
+    res = compose_unified_video(
+        report_dir=d,
+        stages=[{"id": "s1", "mode": "sequential", "status": "passed", "duration_ms": 5000, "participants": [{"id": "s1", "adapter": "web"}]}],
+        artifacts=[{"id": "a1", "stage_id": "s1", "participant": "s1", "kind": "video", "label": "Web", "stored_path": str(clip)}],
+        events=[],
+        traces=[],
+        resolution="1920x1080",
+        fps=30,
+        transition_card_ms=500,
+        show_overlay=True,
+    )
+    assert res.composition is not None, res.skipped_reason
     assert probe_video_dimensions(res.composition["output_path"]) == (1920, 1080)
 
 

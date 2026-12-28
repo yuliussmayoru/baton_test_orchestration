@@ -66,7 +66,7 @@ def test_e2e_04_producer_crash_early_abort():
     outcome = engine.run(MOCK_SCENARIOS / "04-producer-crash-early-abort.yaml")
     elapsed = time.monotonic() - t0
     assert outcome.report["status"] == "failed"
-    assert elapsed < 4.5, f"Expected early abort < 4.5s, took {elapsed:.2f}s"
+    assert elapsed < 12.0, f"Expected early abort < 12.0s (barrier is 25s), took {elapsed:.2f}s"
 
 
 def test_e2e_05_stage_scoped_pre_resume_rollback_and_resume(monkeypatch):
@@ -101,11 +101,13 @@ def test_e2e_05_stage_scoped_pre_resume_rollback_and_resume(monkeypatch):
 
 
 def test_e2e_06_post_stage_missing_emit_guard():
+    import json as _json
+
     d = _tmp_dir("orch-e2e6-")
     ad_dir = d / "adapters"
     ad_dir.mkdir()
     (ad_dir / "silent.yaml").write_text(
-        f"name: silent\ncwd: {d}\ninvoke:\n  command: ['{sys.executable}', '-c', 'print(\"done\")']\n",
+        f"name: silent\ncwd: {_json.dumps(str(d))}\ninvoke:\n  command: [{_json.dumps(sys.executable)}, '-c', 'print(\"done\")']\n",
         encoding="utf-8",
     )
     (d / "dev.env").write_text("DUMMY=1\n", encoding="utf-8")

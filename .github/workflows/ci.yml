@@ -34,10 +34,15 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-dejavu-core
       - name: Install FFmpeg (macOS)
         if: runner.os == 'macOS'
-        run: brew install ffmpeg
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg
       - name: Install FFmpeg (Windows)
         if: runner.os == 'Windows'
-        run: choco install ffmpeg -y
+        run: |
+          choco install ffmpeg -y
+          echo "C:\ProgramData\chocolatey\bin" >> $env:GITHUB_PATH
+      - name: Verify FFmpeg availability
+        run: ffmpeg -version | head -n 2
+        shell: bash
       - run: pip install -e ".[dev]"
       - run: pytest -v
 

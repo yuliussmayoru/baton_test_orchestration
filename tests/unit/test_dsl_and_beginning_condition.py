@@ -62,9 +62,10 @@ def test_contract_event_name_and_draft_2020_12_schema():
 
 
 def test_adapter_presets_compile_valid_manifests():
+    base = Path(tempfile.gettempdir())
     pw = PlaywrightAdapter(
         name="web",
-        cwd="/tmp/web",
+        cwd=str(base / "web"),
         bdd=True,
         block_prod_env=["DB_NAME"],
         env={"BASE_URL": Env("APP_URL"), "DB_PASS": Env("DB_PASS", secret=True)},
@@ -78,7 +79,7 @@ def test_adapter_presets_compile_valid_manifests():
 
     ap = AppiumAdapter(
         name="mob",
-        cwd="/tmp/mob",
+        cwd=str(base / "mob"),
         runner="behave",
         apk=Env("APK_PATH"),
         expected_apk_base_url=Env("APK_URL", default="http://10.0.2.2:8899"),
@@ -90,15 +91,16 @@ def test_adapter_presets_compile_valid_manifests():
     pf_types = {p.type for p in ap_m.preflight}
     assert {"assert_not_matches", "file_exists", "zip_env_match", "http"} <= pf_types
 
-    kt = KatalonAdapter(name="kat", cwd="/tmp/kat", project_path="/tmp/kat/proj.prj")
+    kt = KatalonAdapter(name="kat", cwd=str(base / "kat"), project_path=str(base / "kat" / "proj.prj"))
     kt_m = kt.to_manifest()
     assert kt_m.framework == "katalon"
     assert "-runMode=console" in kt_m.invoke.command
 
 
 def test_scenario_decorator_compiles_beginning_condition_and_consumes():
-    web = PlaywrightAdapter(name="web", cwd="/tmp/web")
-    mob = AppiumAdapter(name="mob", cwd="/tmp/mob")
+    base = Path(tempfile.gettempdir())
+    web = PlaywrightAdapter(name="web", cwd=str(base / "web"))
+    mob = AppiumAdapter(name="mob", cwd=str(base / "mob"))
     ws = Workspace(name="demo", default_profile="./dev.env", adapters=[web, mob], locks={"dev": 1})
     sc = Scenario(name="demo-flow", workspace=ws, locks=["dev"], recording=Recording(enabled=True))
 

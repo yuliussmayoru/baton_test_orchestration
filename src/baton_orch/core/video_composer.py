@@ -21,10 +21,14 @@ FONT_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/adwaita-sans-fonts/AdwaitaSans-Regular.ttf",
     "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/Library/Fonts/Arial.ttf",
     "/System/Library/Fonts/Helvetica.ttc",
     "C:/Windows/Fonts/arial.ttf",
     "C:/Windows/Fonts/segoeui.ttf",
 )
+
+_DRAWTEXT_SUPPORTED_CACHE: Optional[bool] = None
 
 
 @dataclass
@@ -40,8 +44,33 @@ def _find_font_file() -> Optional[str]:
     return None
 
 
+def _ffmpeg_supports_drawtext() -> bool:
+    """Detect whether the host ffmpeg build includes the drawtext filter (cached)."""
+    global _DRAWTEXT_SUPPORTED_CACHE
+    if _DRAWTEXT_SUPPORTED_CACHE is not None:
+        return _DRAWTEXT_SUPPORTED_CACHE
+    if not is_ffmpeg_available():
+        _DRAWTEXT_SUPPORTED_CACHE = False
+        return False
+    res = run_process_in_group(
+        command=["ffmpeg", "-hide_banner", "-filters"],
+        cwd=Path.cwd(),
+        env=os.environ,
+        timeout_ms=10000,
+    )
+    _DRAWTEXT_SUPPORTED_CACHE = res.exit_code == 0 and bool(
+        re.search(r"\bdrawtext\b", res.stdout)
+    )
+    return _DRAWTEXT_SUPPORTED_CACHE
+
+
 def _escape_drawtext_path(raw_path: str) -> str:
-    return raw_path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    return (
+        raw_path.replace("\\", "/")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+        .replace(" ", "\\ ")
+    )
 
 
 def _escape_drawtext(raw: str) -> str:
@@ -53,6 +82,12 @@ def _escape_drawtext(raw: str) -> str:
         .replace("\r\n", " ")
         .replace("\n", " ")
     )
+
+
+def _write_drawtext_file(work_dir: Path, name: str, text: str) -> str:
+    tf = work_dir / name
+    tf.write_text(text.replace("\r\n", " ").replace("\n", " "), encoding="utf-8")
+    return name
 
 
 def parse_resolution(raw: str = "1920x1080") -> Tuple[int, int]:
@@ -210,7 +245,7 @@ def compose_unified_video(
     active_redactor = redactor or SecretRedactor()
     width, height = parse_resolution(resolution)
     transition_sec = max(0.0, transition_card_ms / 1000.0)
-    font_file = _find_font_file()
+    font_file = _find_font_file() if _ffmpeg_supports_drawtext() else None
     out_dir = Path(report_dir)
     output_path = out_dir / output_file_name
     work_dir = out_dir / "_video_tmp"
@@ -218,6 +253,7 @@ def compose_unified_video(
 
     segment_files: List[Path] = []
     chapters: List[Dict[str, Any]] = []
+    encode_errors: List[str] = []
     cursor_sec = 0.0
     seg_idx = 0
 
@@ -248,7 +284,7 @@ def compose_unified_video(
                 if transition_sec > 0:
                     trans_path = work_dir / f"seg_{seg_idx:03d}_trans.mp4"
                     seg_idx += 1
-                    ok = _render_transition_card(
+                    ok, err = _render_transition_card(
                         out_path=trans_path,
                         width=width,
                         height=height,
@@ -264,12 +300,14 @@ def compose_unified_video(
                         segment_files.append(trans_path)
                         trans_dur = transition_sec
                         cursor_sec += trans_dur
+                    elif err:
+                        encode_errors.append(f"transition({stage_id}): {err}")
 
                 left, right = stage_videos[0], stage_videos[1]
                 clip_path = work_dir / f"seg_{seg_idx:03d}_split.mp4"
                 seg_idx += 1
                 banner = f"{stage_id} (concurrent): {left['participant']} | {right['participant']}"
-                if _render_split_screen_segment(
+                ok_split, err_split = _render_split_screen_segment(
                     left_path=Path(str(left["stored_path"])),
                     right_path=Path(str(right["stored_path"])),
                     out_path=clip_path,
@@ -279,7 +317,8 @@ def compose_unified_video(
                     banner_text=banner if show_overlay else None,
                     font_file=font_file,
                     redactor=active_redactor,
-                ):
+                )
+                if ok_split:
                     dur = probe_video_duration(clip_path)
                     segment_files.append(clip_path)
                     chapters.append(
@@ -300,6 +339,8 @@ def compose_unified_video(
                         }
                     )
                     cursor_sec += dur
+                elif err_split:
+                    encode_errors.append(f"split({stage_id}): {err_split}")
             else:
                 # Group segmented clips from the same participant into a single seamless chapter
                 participant_groups: Dict[str, List[Dict[str, Any]]] = {}
@@ -315,7 +356,7 @@ def compose_unified_video(
                     if transition_sec > 0:
                         trans_path = work_dir / f"seg_{seg_idx:03d}_trans.mp4"
                         seg_idx += 1
-                        ok = _render_transition_card(
+                        ok, err = _render_transition_card(
                             out_path=trans_path,
                             width=width,
                             height=height,
@@ -331,6 +372,8 @@ def compose_unified_video(
                             segment_files.append(trans_path)
                             trans_dur = transition_sec
                             cursor_sec += trans_dur
+                        elif err:
+                            encode_errors.append(f"transition({stage_id}/{participant_id}): {err}")
 
                     banner = f"[{s_idx + 1}/{total_stages}] {stage_id}  ·  {ad_name} ({fw})"
                     group_files: List[Path] = []
@@ -338,7 +381,7 @@ def compose_unified_video(
                     for p_art in p_arts:
                         clip_path = work_dir / f"seg_{seg_idx:03d}_clip.mp4"
                         seg_idx += 1
-                        if _normalize_video_segment(
+                        ok_clip, err_clip = _normalize_video_segment(
                             src_path=Path(str(p_art["stored_path"])),
                             out_path=clip_path,
                             width=width,
@@ -347,9 +390,12 @@ def compose_unified_video(
                             banner_text=banner if show_overlay else None,
                             font_file=font_file,
                             redactor=active_redactor,
-                        ):
+                        )
+                        if ok_clip:
                             group_files.append(clip_path)
                             group_dur += probe_video_duration(clip_path)
+                        elif err_clip:
+                            encode_errors.append(f"clip({stage_id}/{participant_id}): {err_clip}")
 
                     if group_files:
                         segment_files.extend(group_files)
@@ -378,22 +424,28 @@ def compose_unified_video(
                         cursor_sec += group_dur
 
         if not segment_files:
-            return VideoComposeResult(composition=None, skipped_reason="No valid video segments could be encoded")
+            detail = f" ({'; '.join(encode_errors[:2])})" if encode_errors else ""
+            return VideoComposeResult(
+                composition=None,
+                skipped_reason=f"No valid video segments could be encoded{detail}",
+            )
 
         concat_list = work_dir / "concat.txt"
-        lines = [f"file '{str(f).replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for f in segment_files]
+        # Use relative segment filenames inside work_dir to avoid Windows drive/backslash escaping issues
+        lines = [f"file '{f.name}'" for f in segment_files]
         concat_list.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
         concat_res = run_process_in_group(
             command=[
                 "ffmpeg",
                 "-y",
+                "-nostdin",
                 "-f",
                 "concat",
                 "-safe",
                 "0",
                 "-i",
-                str(concat_list),
+                concat_list.name,
                 "-c",
                 "copy",
                 "-movflags",
@@ -430,6 +482,11 @@ def compose_unified_video(
         shutil.rmtree(work_dir, ignore_errors=True)
 
 
+def _compact_ffmpeg_error(exit_code: Optional[int], timed_out: bool, stderr: str) -> str:
+    tail = " | ".join(ln.strip() for ln in stderr.splitlines()[-4:] if ln.strip())
+    return f"exit={exit_code} timeout={timed_out}: {tail[-260:]}"
+
+
 def _normalize_video_segment(
     *,
     src_path: Path,
@@ -440,49 +497,63 @@ def _normalize_video_segment(
     banner_text: Optional[str],
     font_file: Optional[str],
     redactor: SecretRedactor,
-) -> bool:
-    filters = [
-        f"scale={width}:{height}:force_original_aspect_ratio=decrease",
-        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=#0f172a",
-        f"fps={fps}",
-    ]
-    if banner_text and font_file:
-        bar_h = max(36, round(height * 0.044))
-        font_size = max(16, round(bar_h * 0.5))
-        filters.append(f"drawbox=x=0:y=0:w={width}:h={bar_h}:color=#0f172a@0.78:t=fill")
-        filters.append(
-            f"drawtext=fontfile='{_escape_drawtext_path(font_file)}':text='{_escape_drawtext(banner_text)}':"
-            f"fontcolor=#e2e8f0:fontsize={font_size}:x=22:y=({bar_h}-th)/2"
-        )
-    filters.append("format=yuv420p")
+) -> Tuple[bool, Optional[str]]:
+    def _attempt(with_text: bool) -> Tuple[bool, Optional[str]]:
+        filters = [
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease",
+            f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x0f172a",
+            f"fps={fps}",
+        ]
+        if with_text and banner_text and font_file:
+            bar_h = max(36, round(height * 0.044))
+            font_size = max(16, round(bar_h * 0.5))
+            txt_file = _write_drawtext_file(out_path.parent, f"{out_path.stem}_banner.txt", banner_text)
+            filters.append(f"drawbox=x=0:y=0:w={width}:h={bar_h}:color=0x0f172a@0.78:t=fill")
+            filters.append(
+                f"drawtext=fontfile={_escape_drawtext_path(font_file)}:textfile={txt_file}:"
+                f"fontcolor=0xe2e8f0:fontsize={font_size}:x=22:y=({bar_h}-th)/2"
+            )
+        filters.append("format=yuv420p")
 
-    res = run_process_in_group(
-        command=[
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(src_path),
-            "-an",
-            "-vf",
-            ",".join(filters),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-            "-r",
-            str(fps),
-            "-video_track_timescale",
-            "90000",
-            str(out_path),
-        ],
-        cwd=out_path.parent,
-        env=os.environ,
-        timeout_ms=120000,
-        redactor=redactor,
-    )
-    return res.exit_code == 0 and out_path.exists()
+        res = run_process_in_group(
+            command=[
+                "ffmpeg",
+                "-y",
+                "-nostdin",
+                "-i",
+                str(src_path),
+                "-an",
+                "-vf",
+                ",".join(filters),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-r",
+                str(fps),
+                "-video_track_timescale",
+                "90000",
+                str(out_path),
+            ],
+            cwd=out_path.parent,
+            env=os.environ,
+            timeout_ms=120000,
+            redactor=redactor,
+        )
+        if res.exit_code == 0 and out_path.exists():
+            return True, None
+        return False, _compact_ffmpeg_error(res.exit_code, res.timed_out, res.stderr)
+
+    if banner_text and font_file:
+        ok, err = _attempt(with_text=True)
+        if ok:
+            return True, None
+        # Graceful fallback without drawtext if font/freetype fails on host
+        ok2, err2 = _attempt(with_text=False)
+        return (True, None) if ok2 else (False, err2 or err)
+    return _attempt(with_text=False)
 
 
 def _render_split_screen_segment(
@@ -496,55 +567,69 @@ def _render_split_screen_segment(
     banner_text: Optional[str],
     font_file: Optional[str],
     redactor: SecretRedactor,
-) -> bool:
+) -> Tuple[bool, Optional[str]]:
     half_w = width // 2
-    filters = [
-        f"[0:v]scale={half_w}:{height}:force_original_aspect_ratio=decrease,pad={half_w}:{height}:(ow-iw)/2:(oh-ih)/2:color=#0f172a,fps={fps},setsar=1[l]",
-        f"[1:v]scale={half_w}:{height}:force_original_aspect_ratio=decrease,pad={half_w}:{height}:(ow-iw)/2:(oh-ih)/2:color=#0f172a,fps={fps},setsar=1[r]",
-        "[l][r]hstack=inputs=2:shortest=0[s]",
-    ]
-    if banner_text and font_file:
-        bar_h = max(36, round(height * 0.044))
-        font_size = max(16, round(bar_h * 0.5))
-        filters.append(
-            f"[s]drawbox=x=0:y=0:w={width}:h={bar_h}:color=#0f172a@0.82:t=fill,"
-            f"drawtext=fontfile='{_escape_drawtext_path(font_file)}':text='{_escape_drawtext(banner_text)}':"
-            f"fontcolor=#e2e8f0:fontsize={font_size}:x=22:y=({bar_h}-th)/2,format=yuv420p[out]"
-        )
-    else:
-        filters.append("[s]format=yuv420p[out]")
 
-    res = run_process_in_group(
-        command=[
-            "ffmpeg",
-            "-y",
-            "-i",
-            str(left_path),
-            "-i",
-            str(right_path),
-            "-an",
-            "-filter_complex",
-            ";".join(filters),
-            "-map",
-            "[out]",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-            "-r",
-            str(fps),
-            "-video_track_timescale",
-            "90000",
-            str(out_path),
-        ],
-        cwd=out_path.parent,
-        env=os.environ,
-        timeout_ms=120000,
-        redactor=redactor,
-    )
-    return res.exit_code == 0 and out_path.exists()
+    def _attempt(with_text: bool) -> Tuple[bool, Optional[str]]:
+        filters = [
+            f"[0:v]scale={half_w}:{height}:force_original_aspect_ratio=decrease,pad={half_w}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x0f172a,fps={fps},setsar=1[l]",
+            f"[1:v]scale={half_w}:{height}:force_original_aspect_ratio=decrease,pad={half_w}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x0f172a,fps={fps},setsar=1[r]",
+            "[l][r]hstack=inputs=2:shortest=0[s]",
+        ]
+        if with_text and banner_text and font_file:
+            bar_h = max(36, round(height * 0.044))
+            font_size = max(16, round(bar_h * 0.5))
+            txt_file = _write_drawtext_file(out_path.parent, f"{out_path.stem}_banner.txt", banner_text)
+            filters.append(
+                f"[s]drawbox=x=0:y=0:w={width}:h={bar_h}:color=0x0f172a@0.82:t=fill,"
+                f"drawtext=fontfile={_escape_drawtext_path(font_file)}:textfile={txt_file}:"
+                f"fontcolor=0xe2e8f0:fontsize={font_size}:x=22:y=({bar_h}-th)/2,format=yuv420p[out]"
+            )
+        else:
+            filters.append("[s]format=yuv420p[out]")
+
+        res = run_process_in_group(
+            command=[
+                "ffmpeg",
+                "-y",
+                "-nostdin",
+                "-i",
+                str(left_path),
+                "-i",
+                str(right_path),
+                "-an",
+                "-filter_complex",
+                ";".join(filters),
+                "-map",
+                "[out]",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-r",
+                str(fps),
+                "-video_track_timescale",
+                "90000",
+                str(out_path),
+            ],
+            cwd=out_path.parent,
+            env=os.environ,
+            timeout_ms=120000,
+            redactor=redactor,
+        )
+        if res.exit_code == 0 and out_path.exists():
+            return True, None
+        return False, _compact_ffmpeg_error(res.exit_code, res.timed_out, res.stderr)
+
+    if banner_text and font_file:
+        ok, err = _attempt(with_text=True)
+        if ok:
+            return True, None
+        ok2, err2 = _attempt(with_text=False)
+        return (True, None) if ok2 else (False, err2 or err)
+    return _attempt(with_text=False)
 
 
 def _render_transition_card(
@@ -559,48 +644,63 @@ def _render_transition_card(
     title: str,
     subtitle: str,
     redactor: SecretRedactor,
-) -> bool:
-    vf_parts: List[str] = []
-    if font_file:
-        eyebrow_sz = round(height * 0.026)
-        title_sz = round(height * 0.056)
-        sub_sz = round(height * 0.028)
-        safe_font = _escape_drawtext_path(font_file)
-        vf_parts.extend(
-            [
-                f"drawbox=x={round(width * 0.08)}:y={round(height * 0.34)}:w=8:h={round(height * 0.32)}:color=#38bdf8:t=fill",
-                f"drawtext=fontfile='{safe_font}':text='{_escape_drawtext(eyebrow)}':fontcolor=#38bdf8:fontsize={eyebrow_sz}:x={round(width * 0.11)}:y={round(height * 0.36)}",
-                f"drawtext=fontfile='{safe_font}':text='{_escape_drawtext(title)}':fontcolor=#f8fafc:fontsize={title_sz}:x={round(width * 0.11)}:y={round(height * 0.44)}",
-                f"drawtext=fontfile='{safe_font}':text='{_escape_drawtext(subtitle)}':fontcolor=#94a3b8:fontsize={sub_sz}:x={round(width * 0.11)}:y={round(height * 0.56)}",
-            ]
-        )
-    vf_parts.append("format=yuv420p")
+) -> Tuple[bool, Optional[str]]:
+    def _attempt(with_text: bool) -> Tuple[bool, Optional[str]]:
+        vf_parts: List[str] = []
+        if with_text and font_file:
+            eyebrow_sz = round(height * 0.026)
+            title_sz = round(height * 0.056)
+            sub_sz = round(height * 0.028)
+            safe_font = _escape_drawtext_path(font_file)
+            f_eye = _write_drawtext_file(out_path.parent, f"{out_path.stem}_eye.txt", eyebrow)
+            f_title = _write_drawtext_file(out_path.parent, f"{out_path.stem}_title.txt", title)
+            f_sub = _write_drawtext_file(out_path.parent, f"{out_path.stem}_sub.txt", subtitle)
+            vf_parts.extend(
+                [
+                    f"drawbox=x={round(width * 0.08)}:y={round(height * 0.34)}:w=8:h={round(height * 0.32)}:color=0x38bdf8:t=fill",
+                    f"drawtext=fontfile={safe_font}:textfile={f_eye}:fontcolor=0x38bdf8:fontsize={eyebrow_sz}:x={round(width * 0.11)}:y={round(height * 0.36)}",
+                    f"drawtext=fontfile={safe_font}:textfile={f_title}:fontcolor=0xf8fafc:fontsize={title_sz}:x={round(width * 0.11)}:y={round(height * 0.44)}",
+                    f"drawtext=fontfile={safe_font}:textfile={f_sub}:fontcolor=0x94a3b8:fontsize={sub_sz}:x={round(width * 0.11)}:y={round(height * 0.56)}",
+                ]
+            )
+        vf_parts.append("format=yuv420p")
 
-    res = run_process_in_group(
-        command=[
-            "ffmpeg",
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            f"color=c=#0f172a:s={width}x{height}:d={duration_sec}:r={fps}",
-            "-vf",
-            ",".join(vf_parts),
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "23",
-            "-r",
-            str(fps),
-            "-video_track_timescale",
-            "90000",
-            str(out_path),
-        ],
-        cwd=out_path.parent,
-        env=os.environ,
-        timeout_ms=30000,
-        redactor=redactor,
-    )
-    return res.exit_code == 0 and out_path.exists()
+        res = run_process_in_group(
+            command=[
+                "ffmpeg",
+                "-y",
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                f"color=c=0x0f172a:s={width}x{height}:d={duration_sec}:r={fps}",
+                "-vf",
+                ",".join(vf_parts),
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-crf",
+                "23",
+                "-r",
+                str(fps),
+                "-video_track_timescale",
+                "90000",
+                str(out_path),
+            ],
+            cwd=out_path.parent,
+            env=os.environ,
+            timeout_ms=30000,
+            redactor=redactor,
+        )
+        if res.exit_code == 0 and out_path.exists():
+            return True, None
+        return False, _compact_ffmpeg_error(res.exit_code, res.timed_out, res.stderr)
+
+    if font_file:
+        ok, err = _attempt(with_text=True)
+        if ok:
+            return True, None
+        ok2, err2 = _attempt(with_text=False)
+        return (True, None) if ok2 else (False, err2 or err)
+    return _attempt(with_text=False)

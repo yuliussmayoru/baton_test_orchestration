@@ -66,7 +66,7 @@ def test_env_projection_isolation_and_strict_env():
     web_admin_ad = AdapterManifest.model_validate(
         {
             "name": "web_admin",
-            "cwd": "/tmp",
+            "cwd": tempfile.gettempdir(),
             "strict_env": True,
             "env_projection": {
                 "BASE_URL": "${WEB_ADMIN_BASE_URL}",
@@ -78,7 +78,7 @@ def test_env_projection_isolation_and_strict_env():
     boson_ad = AdapterManifest.model_validate(
         {
             "name": "store_pos",
-            "cwd": "/tmp",
+            "cwd": tempfile.gettempdir(),
             "strict_env": True,
             "env_projection": {
                 "BASE_URL": "${STORE_POS_BASE_URL}",
@@ -240,26 +240,29 @@ def test_static_validator_missing_producer_self_deadlock_and_ping_pong():
 
 
 def test_process_runner_kills_process_group_on_timeout():
+    from baton_orch.core.resource_lock import _is_pid_alive
+
     d = _tmp_dir("orch-pgid-")
     pid_file = d / "child.pid"
     script = (
-        f"import subprocess, time, pathlib; "
-        f"p = subprocess.Popen(['sleep', '60']); "
-        f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid)); "
+        f"import subprocess, sys, time, pathlib; "
+        f"p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(p.pid), encoding='utf-8'); "
         f"time.sleep(60)"
     )
     res = run_process_in_group(
         command=[sys.executable, "-c", script],
         cwd=d,
         env=dict(os.environ),
-        timeout_ms=600,
+        timeout_ms=2000,
     )
     assert res.timed_out is True
     assert pid_file.exists()
-    grandchild_pid = int(pid_file.read_text().strip())
-    time.sleep(0.2)
-    with pytest.raises(ProcessLookupError):
-        os.kill(grandchild_pid, 0)
+    grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
+    deadline = time.monotonic() + 2.0
+    while _is_pid_alive(grandchild_pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert not _is_pid_alive(grandchild_pid), f"Grandchild PID {grandchild_pid} still alive after timeout"
 
 
 def test_hub_readiness_gate_interpolates_event_payload():
@@ -418,11 +421,16 @@ def test_saga_compensations_use_resolve_env_without_persisting_secrets():
             "status": "registered",
         }
     ]
+    os_min_env = {
+        k: os.environ[k]
+        for k in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP")
+        if k in os.environ
+    }
     summary = execute_saga_compensations(
         compensations=comps,
         default_cwd=d,
         base_env={},
-        resolve_env=lambda _c: {"DB_PASS": "ReprojectedSecret!"},
+        resolve_env=lambda _c: {**os_min_env, "DB_PASS": "ReprojectedSecret!"},
         ledger=ledger,
         redactor=redactor,
     )

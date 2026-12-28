@@ -44,8 +44,8 @@ def _find_font_file() -> Optional[str]:
     return None
 
 
-def _ffmpeg_supports_drawtext() -> bool:
-    """Detect whether the host ffmpeg build includes the drawtext filter (cached)."""
+def _ffmpeg_supports_drawtext(font_file: Optional[str] = None) -> bool:
+    """Detect whether the host ffmpeg build can actually render drawtext quickly (cached)."""
     global _DRAWTEXT_SUPPORTED_CACHE
     if _DRAWTEXT_SUPPORTED_CACHE is not None:
         return _DRAWTEXT_SUPPORTED_CACHE
@@ -58,9 +58,36 @@ def _ffmpeg_supports_drawtext() -> bool:
         env=os.environ,
         timeout_ms=10000,
     )
-    _DRAWTEXT_SUPPORTED_CACHE = res.exit_code == 0 and bool(
-        re.search(r"\bdrawtext\b", res.stdout)
+    if res.exit_code != 0 or not re.search(r"\bdrawtext\b", res.stdout):
+        _DRAWTEXT_SUPPORTED_CACHE = False
+        return False
+    # Fast 1-frame 64x64 probe (5s cap) to catch broken fontconfig / .ttc hangs (e.g. headless macOS)
+    probe_font = font_file or _find_font_file()
+    if not probe_font:
+        _DRAWTEXT_SUPPORTED_CACHE = False
+        return False
+    probe = run_process_in_group(
+        command=[
+            "ffmpeg",
+            "-y",
+            "-nostdin",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x0f172a:s=64x64:d=0.1:r=10",
+            "-frames:v",
+            "1",
+            "-vf",
+            f"drawtext=fontfile={_escape_drawtext_path(probe_font)}:text=ok:fontcolor=0xffffff:fontsize=12:x=2:y=2",
+            "-f",
+            "null",
+            "-",
+        ],
+        cwd=Path.cwd(),
+        env=os.environ,
+        timeout_ms=5000,
     )
+    _DRAWTEXT_SUPPORTED_CACHE = probe.exit_code == 0 and not probe.timed_out
     return _DRAWTEXT_SUPPORTED_CACHE
 
 
@@ -245,7 +272,8 @@ def compose_unified_video(
     active_redactor = redactor or SecretRedactor()
     width, height = parse_resolution(resolution)
     transition_sec = max(0.0, transition_card_ms / 1000.0)
-    font_file = _find_font_file() if _ffmpeg_supports_drawtext() else None
+    candidate_font = _find_font_file()
+    font_file = candidate_font if (candidate_font and _ffmpeg_supports_drawtext(candidate_font)) else None
     out_dir = Path(report_dir)
     output_path = out_dir / output_file_name
     work_dir = out_dir / "_video_tmp"

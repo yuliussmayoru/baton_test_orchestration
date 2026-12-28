@@ -43,9 +43,23 @@ def _is_pid_alive(pid: int) -> bool:
             kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
-        return True
     except OSError as exc:
         return exc.errno == errno.EPERM
+
+    # On Linux (e.g. Docker/Podman containers or CI subreapers like GitHub Actions Runner),
+    # terminated child processes can remain in Zombie (Z) state where os.kill(pid, 0) still succeeds.
+    if sys.platform.startswith("linux"):
+        try:
+            status_text = Path(f"/proc/{pid}/status").read_text(encoding="utf-8", errors="ignore")
+            for line in status_text.splitlines():
+                if line.startswith("State:"):
+                    state_code = line.split(":", 1)[1].strip()[:1]
+                    if state_code in ("Z", "X"):
+                        return False
+                    break
+        except OSError:
+            return False
+    return True
 
 
 class ResourceLockManager:

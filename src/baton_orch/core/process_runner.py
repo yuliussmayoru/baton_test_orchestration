@@ -196,7 +196,9 @@ def run_process_in_group(
             kill_deadline = time.monotonic() + 1.5
             while proc.poll() is None and time.monotonic() < kill_deadline:
                 time.sleep(0.05)
-            if proc.poll() is None:
+            # Always follow up with SIGKILL on POSIX process groups so stubborn grandchildren
+            # cannot survive even if the group leader exited immediately on SIGTERM.
+            if sys.platform != "win32" or proc.poll() is None:
                 kill_process_tree(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
 
         while proc.poll() is None:

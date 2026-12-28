@@ -189,7 +189,7 @@ def test_video_composer_merges_segmented_clips_for_same_participant():
 def test_video_composer_works_without_drawtext_filter(monkeypatch):
     import baton_orch.core.video_composer as vc
 
-    monkeypatch.setattr(vc, "_ffmpeg_supports_drawtext", lambda: False)
+    monkeypatch.setattr(vc, "_ffmpeg_supports_drawtext", lambda *_a, **_kw: False)
     d = _tmp_dir("orch-vid-nodraw-")
     clip = d / "web.mp4"
     _gen_clip(clip, "1920x1080", "#1d4ed8", 1.0)

@@ -6,6 +6,7 @@ import hmac
 import json
 import re
 import shutil
+import ssl
 import threading
 import time
 import urllib.error
@@ -26,6 +27,7 @@ from baton_orch.core.secret_redactor import SecretRedactor
 from baton_orch.core.types import FaultClass
 
 DEFAULT_MAX_BODY_BYTES = 5 * 1024 * 1024  # 5 MiB
+DEFAULT_MAX_UPLOAD_BYTES = 500 * 1024 * 1024  # 500 MiB (videos/traces from remote agents)
 
 _ALLOWED_TRACE_KINDS = {"http", "db", "step", "note"}
 _ALLOWED_DB_OPS = {"SELECT", "INSERT", "UPDATE", "DELETE", "DDL", "OTHER"}
@@ -92,6 +94,11 @@ class OrchestratorHubServer:
         redactor: SecretRedactor,
         auth_token: Optional[str] = None,
         max_body_bytes: int = DEFAULT_MAX_BODY_BYTES,
+        max_upload_bytes: int = DEFAULT_MAX_UPLOAD_BYTES,
+        bind_host: str = "127.0.0.1",
+        bind_port: int = 0,
+        advertise_url: Optional[str] = None,
+        ssl_context: Optional[ssl.SSLContext] = None,
         allowed_artifact_roots: Optional[List[str | Path]] = None,
         readiness_gates: Optional[Dict[str, ReadinessGateEntry]] = None,
         on_timeline: Optional[Callable[[Dict[str, Any]], None]] = None,
@@ -104,6 +111,11 @@ class OrchestratorHubServer:
         self.redactor = redactor
         self.auth_token = auth_token
         self.max_body_bytes = max_body_bytes
+        self.max_upload_bytes = max_upload_bytes
+        self.bind_host = bind_host or "127.0.0.1"
+        self.bind_port = int(bind_port)
+        self.advertise_url = advertise_url
+        self.ssl_context = ssl_context
         self.allowed_artifact_roots: List[Path] = [
             Path(r).resolve() for r in (allowed_artifact_roots or [])
         ]
@@ -266,10 +278,18 @@ class OrchestratorHubServer:
             def do_POST(self) -> None:  # noqa: N802
                 hub._dispatch("POST", self)
 
-        self._server = ThreadingHTTPServer(("127.0.0.1", 0), _HubHandler)
+        self._server = ThreadingHTTPServer((self.bind_host, self.bind_port), _HubHandler)
         self._server.daemon_threads = True
+        scheme = "http"
+        if self.ssl_context is not None:
+            self._server.socket = self.ssl_context.wrap_socket(self._server.socket, server_side=True)
+            scheme = "https"
         port = self._server.server_address[1]
-        self._url = f"http://127.0.0.1:{port}"
+        if self.advertise_url:
+            self._url = self.advertise_url.replace("{port}", str(port)).rstrip("/")
+        else:
+            host_for_url = "127.0.0.1" if self.bind_host in ("0.0.0.0", "::", "") else self.bind_host
+            self._url = f"{scheme}://{host_for_url}:{port}"
         self._thread = threading.Thread(
             target=self._server.serve_forever, daemon=True, name=f"baton-orch-hub-{self.run_id}"
         )
@@ -417,6 +437,11 @@ class OrchestratorHubServer:
                     self._send_json(handler, 404, {"ok": False, "error": f'Event "{event_name}" not emitted yet'})
                     return
                 self._send_json(handler, 200, {"ok": True, "envelope": found})
+                return
+
+            # POST /runs/{run_id}/artifacts/upload (streaming binary upload for remote agents)
+            if method == "POST" and sub == "/artifacts/upload":
+                self._handle_upload_artifact(handler)
                 return
 
             # POST /runs/{run_id}/artifacts
@@ -889,6 +914,83 @@ class OrchestratorHubServer:
                 "stage_id": stage_id,
                 "participant": participant,
                 "message": f'Attached {kind} artifact "{label}" ({record["size_bytes"]} bytes)',
+            }
+        )
+        self._send_json(handler, 201, {"ok": True, "artifact": record})
+
+    def _handle_upload_artifact(self, handler: BaseHTTPRequestHandler) -> None:
+        cl_header = handler.headers.get("Content-Length")
+        if cl_header is None:
+            self._send_json(handler, 400, {"ok": False, "error": "Missing Content-Length for artifact upload"})
+            return
+        try:
+            content_length = int(cl_header)
+        except ValueError:
+            self._send_json(handler, 400, {"ok": False, "error": f"Invalid Content-Length: {cl_header}"})
+            return
+        if content_length < 0 or content_length > self.max_upload_bytes:
+            self._send_json(
+                handler,
+                413,
+                {
+                    "ok": False,
+                    "error": f"Artifact upload ({content_length} bytes) exceeds limit ({self.max_upload_bytes} bytes)",
+                },
+            )
+            return
+
+        raw_filename = urllib.parse.unquote(handler.headers.get("X-Orch-Filename") or "artifact.bin")
+        # Strictly strip directory segments & unsafe chars (anti path-traversal)
+        base_name = Path(raw_filename.replace("\\", "/")).name or "artifact.bin"
+        safe_name = re.sub(r"[^A-Za-z0-9._-]", "_", base_name) or "artifact.bin"
+        kind = urllib.parse.unquote(handler.headers.get("X-Orch-Kind") or "file")
+        label = urllib.parse.unquote(handler.headers.get("X-Orch-Label") or safe_name)
+        participant = urllib.parse.unquote(handler.headers.get("X-Orch-Participant") or "unknown")
+        stage_id = urllib.parse.unquote(handler.headers.get("X-Orch-Stage-Id") or "unknown")
+        step_id = handler.headers.get("X-Orch-Step-Id")
+        if step_id is not None:
+            step_id = urllib.parse.unquote(step_id)
+
+        aid = f"art_{uuid.uuid4().hex[:8]}"
+        safe_stage = re.sub(r"[^A-Za-z0-9._-]", "_", stage_id) or "stage"
+        safe_part = re.sub(r"[^A-Za-z0-9._-]", "_", participant) or "participant"
+        dest_dir = self.artifacts_root_dir / safe_stage / safe_part
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_path = dest_dir / f"{aid}_{safe_name}"
+
+        remaining = content_length
+        with dest_path.open("wb") as fh:
+            while remaining > 0:
+                chunk = handler.rfile.read(min(65536, remaining))
+                if not chunk:
+                    break
+                fh.write(chunk)
+                remaining -= len(chunk)
+
+        record: Dict[str, Any] = {
+            "id": aid,
+            "run_id": self.run_id,
+            "stage_id": stage_id,
+            "participant": participant,
+            "kind": kind,
+            "label": label,
+            "original_path": f"remote://{participant}/{safe_name}",
+            "stored_path": str(dest_path),
+            "size_bytes": dest_path.stat().st_size,
+            "timestamp": _now_iso(),
+        }
+        if step_id:
+            record["step_id"] = step_id
+        with self._lock:
+            self._artifacts.append(record)
+        self.ledger.append("artifact", record)
+        self._record_timeline(
+            {
+                "timestamp": record["timestamp"],
+                "type": "ARTIFACT_ATTACH",
+                "stage_id": stage_id,
+                "participant": participant,
+                "message": f'Uploaded remote {kind} artifact "{label}" ({record["size_bytes"]} bytes)',
             }
         )
         self._send_json(handler, 201, {"ok": True, "artifact": record})

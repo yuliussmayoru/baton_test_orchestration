@@ -14,7 +14,7 @@ from baton_orch.core.discovery import (
     discover_adapter_test_cases,
     extract_step_target_ref,
 )
-from baton_orch.core.env_projector import project_adapter_env
+from baton_orch.core.env_projector import interpolate_template, project_adapter_env
 from baton_orch.core.schemas import (
     AdapterManifest,
     ScenarioManifest,
@@ -66,7 +66,7 @@ def validate_scenario_static(
             target_tag=target_tag,
             target_suite=target_suite,
         )
-        if target is None or not Path(adapter.cwd).exists():
+        if target is None or adapter.remote is not None or not Path(adapter.cwd).exists():
             return
         if adapter.name not in discovered_cache:
             discovered_cache[adapter.name] = discover_adapter_test_cases(adapter)
@@ -136,7 +136,27 @@ def validate_scenario_static(
                 )
             )
             return
-        if not Path(adapter.cwd).exists():
+        if adapter.remote is not None:
+            missing_remote: List[str] = []
+            interpolate_template(adapter.remote.url, master_env, missing_remote)
+            if adapter.remote.auth.key_id:
+                interpolate_template(adapter.remote.auth.key_id, master_env, missing_remote)
+            if adapter.remote.auth.secret:
+                interpolate_template(adapter.remote.auth.secret, master_env, missing_remote)
+            if adapter.remote.auth.token:
+                interpolate_template(adapter.remote.auth.token, master_env, missing_remote)
+            if missing_remote:
+                issues.append(
+                    ValidationIssue(
+                        level="error",
+                        code="MISSING_ENV_VAR",
+                        message=(
+                            f'Remote adapter "{adapter_name}" references missing master env key(s): '
+                            f'{", ".join(sorted(set(missing_remote)))}'
+                        ),
+                    )
+                )
+        elif not Path(adapter.cwd).exists():
             issues.append(
                 ValidationIssue(
                     level="error",

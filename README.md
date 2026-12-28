@@ -18,6 +18,7 @@ BatonOrch connects existing test suites across **Playwright**, **Appium** (Pytho
 - **Logical Host Container (`.env` Isolation):** Namespaced master `.env` profiles + `env.prefix(...)` projection + automatic secret redaction (`SecretRedactor`) + ephemeral localhost Hub (`127.0.0.1:0`) with per-run Bearer token auth.
 - **LIFO Saga Cleanup & Stage Resume:** Deferred cleanup (`ORCH_DEFER_CLEANUP=1`), persistent JSONL ledger, stage-scoped rollback, and `orch resume` from any failed stage.
 - **Unified `1920x1080` Video + Replay GUI (`orch ui`):** Stitches Playwright `.webm` + Appium `.mp4` (including segmented recordings >180s) + concurrent split-screen into `unified-run.mp4`, synchronized with HTTP req/res traces, SQL `DB Queries`, and live Gherkin lyrics.
+- **Distributed Multi-Server Execution (`orch agent`):** Orchestrate Playwright A on Server A, Appium A on Server B, and Playwright B on Server C with **HMAC-SHA256 replay-protected auth** (or Bearer + TLS/mTLS), anti-RCE app allowlists, streaming HTTP video/artifact upload, and remote LIFO Saga rollback — with zero changes to child test code.
 
 ---
 
@@ -130,7 +131,10 @@ orch run my-e2e/tests/test_order_delivery.py           # zero --workspace flag n
 orch ui my-e2e/ --port 4173                            # launch Interactive Replay GUI
 ```
 
-### 5. Install Client SDK into Non-Python Child Repos
+### 5. Distributed Multi-Server Execution (Server A / Server B / Server C)
+Run `orch agent start` on each test server (`examples/distributed-demo/`), then point `baton.config.py` at them using `hub(...)`, `connect(remote=..., app=..., auth=auth.hmac(...))` — your `tests/test_*.py` scenarios and child test code stay 100% unchanged!
+
+### 6. Install Client SDK into Non-Python Child Repos
 - **Python / Appium:** Built in (`from baton_orch.sdk import OrchClient, is_orchestrated_env`).
 - **Playwright (TypeScript):** `orch sdk init typescript --out ./core/orch`
 - **Katalon Studio (Groovy):** `orch sdk init groovy --out ./Keywords/baton_orch` *(contract-first template)*

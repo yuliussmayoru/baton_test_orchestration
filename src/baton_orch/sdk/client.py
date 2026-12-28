@@ -129,6 +129,12 @@ class OrchClient:
             reporter=self.report_beginning_condition,
         )
 
+    def _should_upload_artifact(self) -> bool:
+        if os.environ.get("ORCH_REMOTE_MODE") == "1":
+            return True
+        host = (urllib.parse.urlsplit(self.hub_url).hostname or "").lower()
+        return host not in ("127.0.0.1", "localhost", "::1", "")
+
     def attach(
         self,
         file_path: str,
@@ -136,6 +142,8 @@ class OrchClient:
         label: Optional[str] = None,
         step_id: Optional[str] = None,
     ) -> Dict[str, Any]:
+        if self._should_upload_artifact():
+            return self.upload_artifact(file_path, kind=kind, label=label, step_id=step_id)
         body: Dict[str, Any] = {
             "file_path": file_path,
             "kind": kind,
@@ -148,6 +156,48 @@ class OrchClient:
             body["step_id"] = step_id
         resp = self._request("POST", "/artifacts", body)
         return resp["artifact"]
+
+    def upload_artifact(
+        self,
+        file_path: str,
+        kind: str = "file",
+        label: Optional[str] = None,
+        step_id: Optional[str] = None,
+        timeout_sec: float = 120.0,
+    ) -> Dict[str, Any]:
+        """Stream a local file over HTTP to Controller Hub (`POST /runs/{id}/artifacts/upload`)."""
+        from pathlib import Path as _Path
+
+        fp = _Path(file_path).resolve()
+        if not fp.exists():
+            raise FileNotFoundError(f"Artifact file not found for upload: {fp}")
+        raw_bytes = fp.read_bytes()
+        headers: Dict[str, str] = {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": str(len(raw_bytes)),
+            "X-Orch-Filename": urllib.parse.quote(fp.name, safe=""),
+            "X-Orch-Kind": urllib.parse.quote(kind, safe=""),
+            "X-Orch-Label": urllib.parse.quote(label or fp.name, safe=""),
+            "X-Orch-Participant": urllib.parse.quote(self.participant, safe=""),
+            "X-Orch-Stage-Id": urllib.parse.quote(self.stage_id, safe=""),
+        }
+        if step_id:
+            headers["X-Orch-Step-Id"] = urllib.parse.quote(step_id, safe="")
+        if self.hub_token:
+            headers["Authorization"] = f"Bearer {self.hub_token}"
+        url = f"{self.hub_url}/runs/{self.run_id}/artifacts/upload"
+        req = urllib.request.Request(url, data=raw_bytes, method="POST", headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                parsed = json.loads(resp.read().decode("utf-8"))
+                return parsed["artifact"]
+        except urllib.error.HTTPError as err:
+            raw = err.read().decode("utf-8", errors="replace")
+            raise OrchClientError(
+                f"Artifact upload failed ({err.code}): {raw}",
+                status_code=int(err.code),
+                fault_class="INTERNAL_ERROR",
+            ) from None
 
     def register_compensation(
         self,

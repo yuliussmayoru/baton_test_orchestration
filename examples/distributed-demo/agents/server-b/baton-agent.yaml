@@ -1,0 +1,13 @@
+version: "1"
+agent_name: server-b-appium
+bind: "0.0.0.0:9502"
+auth:
+  mode: hmac
+  keys:
+    orch-ctrl: "${SERVER_B_AGENT_SECRET}"
+max_concurrent_jobs: 2
+apps:
+  appium_a:
+    framework: appium
+    cwd: "/srv/tests/appium-a"
+    strict_env: true

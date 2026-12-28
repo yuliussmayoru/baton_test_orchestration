@@ -14,13 +14,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from baton_orch.core.auth import build_server_ssl_context
 from baton_orch.core.contract_validator import ContractValidator
-from baton_orch.core.discovery import DiscoveredTestCase, discover_adapter_test_cases
-from baton_orch.core.env_projector import load_master_profile, project_adapter_env
+from baton_orch.core.discovery import DiscoveredTestCase
+from baton_orch.core.env_projector import interpolate_template, load_master_profile, project_adapter_env
 from baton_orch.core.hub_server import OrchestratorHubServer, ReadinessGateEntry
 from baton_orch.core.ledger import RunLedger
-from baton_orch.core.preflight import run_adapter_preflights
-from baton_orch.core.process_runner import run_process_in_group
+from baton_orch.core.process_runner import RunProcessResult, run_process_in_group
 from baton_orch.core.reporter import write_run_reports
 from baton_orch.core.resource_lock import LockHandle, ResourceLockManager
 from baton_orch.core.saga import SagaExecutionSummary, execute_saga_compensations
@@ -33,6 +33,7 @@ from baton_orch.core.schemas import (
     load_yaml_file,
 )
 from baton_orch.core.secret_redactor import SecretRedactor
+from baton_orch.core.transport import create_adapter_transport
 from baton_orch.core.types import FaultClass, to_clean_dict
 from baton_orch.core.validator import StaticValidationReport, validate_scenario_static
 from baton_orch.core.video_composer import compose_unified_video
@@ -103,9 +104,12 @@ def load_workspace(
         master_env = load_master_profile(profile_path)
         adapters: Dict[str, AdapterManifest] = {}
         for name, loaded in py_ws.to_adapter_manifests().items():
-            cwd_path = Path(loaded.cwd)
-            resolved_cwd = cwd_path if cwd_path.is_absolute() else (ws_dir / cwd_path).resolve()
-            adapters[name] = loaded.model_copy(update={"cwd": str(resolved_cwd)})
+            if loaded.remote is not None:
+                adapters[name] = loaded
+            else:
+                cwd_path = Path(loaded.cwd)
+                resolved_cwd = cwd_path if cwd_path.is_absolute() else (ws_dir / cwd_path).resolve()
+                adapters[name] = loaded.model_copy(update={"cwd": str(resolved_cwd)})
     else:
         workspace = load_yaml_file(abs_ws, WorkspaceManifest)
         profile_path = _resolve_profile_path(ws_dir, workspace.default_profile, profile_override)
@@ -115,9 +119,12 @@ def load_workspace(
         for name, rel_adapter in workspace.adapters.items():
             abs_adapter = (ws_dir / rel_adapter).resolve()
             loaded = load_yaml_file(abs_adapter, AdapterManifest)
-            cwd_path = Path(loaded.cwd)
-            resolved_cwd = cwd_path if cwd_path.is_absolute() else (abs_adapter.parent / cwd_path).resolve()
-            adapters[name] = loaded.model_copy(update={"cwd": str(resolved_cwd)})
+            if loaded.remote is not None:
+                adapters[name] = loaded
+            else:
+                cwd_path = Path(loaded.cwd)
+                resolved_cwd = cwd_path if cwd_path.is_absolute() else (abs_adapter.parent / cwd_path).resolve()
+                adapters[name] = loaded.model_copy(update={"cwd": str(resolved_cwd)})
 
     return LoadedWorkspace(
         workspace_path=abs_ws,
@@ -211,14 +218,18 @@ class OrchestratorEngine:
         )
         return scenario, abs_scenario, validation
 
+    def _get_transport(self, adapter: AdapterManifest, redactor: Optional[SecretRedactor] = None):
+        return create_adapter_transport(adapter, master_env=self.ws.master_env, redactor=redactor)
+
     def scan_adapters(self, adapter_filter: Optional[str] = None) -> List[DiscoveredTestCase]:
         results: List[DiscoveredTestCase] = []
         for name, adapter in self.ws.adapters.items():
             if adapter_filter and name != adapter_filter:
                 continue
-            if not Path(adapter.cwd).exists():
+            if adapter.remote is None and not Path(adapter.cwd).exists():
                 continue
-            results.extend(discover_adapter_test_cases(adapter))
+            transport = self._get_transport(adapter)
+            results.extend(transport.discover())
         return results
 
     def doctor(self, scenario_path: Optional[str | Path] = None) -> Dict[str, Any]:
@@ -260,8 +271,8 @@ class OrchestratorEngine:
                     }
                 )
                 continue
-            for res in run_adapter_preflights(
-                adapter=adapter,
+            transport = self._get_transport(adapter, redactor)
+            for res in transport.run_preflights(
                 master_env=self.ws.master_env,
                 projected_env=proj.env,
                 redactor=redactor,
@@ -282,9 +293,36 @@ class OrchestratorEngine:
             default_cwd=self.ws.workspace_dir,
             base_env=dict(os.environ),
             resolve_env=self._build_saga_env_resolver(target_run_id, cleanup_art_dir, redactor),
+            execute_command=self._build_saga_executor(redactor),
             ledger=ledger,
             redactor=redactor,
         )
+
+    def _build_saga_executor(
+        self, redactor: SecretRedactor
+    ) -> Callable[[Dict[str, Any], Dict[str, str], int], RunProcessResult]:
+        def _exec(comp: Dict[str, Any], env: Dict[str, str], timeout_ms: int) -> RunProcessResult:
+            adapter = self.ws.adapters.get(str(comp.get("adapter") or ""))
+            if adapter is not None and adapter.remote is not None:
+                transport = self._get_transport(adapter, redactor)
+                return transport.run_job(
+                    action="compensate",
+                    command=list(comp["command"]),
+                    cwd=comp.get("cwd"),
+                    env=env,
+                    timeout_ms=timeout_ms,
+                    redactor=redactor,
+                )
+            cwd = comp.get("cwd") or (adapter.cwd if adapter is not None else str(self.ws.workspace_dir))
+            return run_process_in_group(
+                command=list(comp["command"]),
+                cwd=cwd,
+                env=env,
+                timeout_ms=timeout_ms,
+                redactor=redactor,
+            )
+
+        return _exec
 
     def _build_saga_env_resolver(
         self, run_id: str, artifacts_dir: Path, redactor: SecretRedactor
@@ -294,7 +332,7 @@ class OrchestratorEngine:
             if adapter is None and comp.get("cwd"):
                 comp_cwd = Path(str(comp["cwd"])).resolve()
                 for cand in self.ws.adapters.values():
-                    if Path(cand.cwd).resolve() == comp_cwd:
+                    if cand.remote is None and Path(cand.cwd).resolve() == comp_cwd:
                         adapter = cand
                         break
             if adapter is None:
@@ -415,6 +453,7 @@ class OrchestratorEngine:
                 default_cwd=self.ws.workspace_dir,
                 base_env=dict(os.environ),
                 resolve_env=self._build_saga_env_resolver(run_id, artifacts_dir, redactor),
+                execute_command=self._build_saga_executor(redactor),
                 ledger=prev_ledger,
                 redactor=redactor,
                 on_timeline=lambda e: timeline.append(to_clean_dict(e)),
@@ -569,8 +608,8 @@ class OrchestratorEngine:
                         },
                         redactor=redactor,
                     )
-                    for item in run_adapter_preflights(
-                        adapter=adapter,
+                    transport = self._get_transport(adapter, redactor)
+                    for item in transport.run_preflights(
                         master_env=self.ws.master_env,
                         projected_env=proj.env,
                         redactor=redactor,
@@ -629,8 +668,10 @@ class OrchestratorEngine:
                         },
                         redactor=redactor,
                     )
-                    prep = run_process_in_group(
-                        command=adapter.prepare.command,
+                    transport = self._get_transport(adapter, redactor)
+                    prep = transport.run_job(
+                        action="prepare",
+                        command=None if transport.is_remote else adapter.prepare.command,
                         cwd=adapter.cwd,
                         env=proj.env,
                         timeout_ms=adapter.prepare.timeout_ms,
@@ -670,7 +711,7 @@ class OrchestratorEngine:
                 self.ws.workspace_dir,
                 self.ws.reports_dir,
                 tempfile.gettempdir(),
-                *[a.cwd for a in self.ws.adapters.values()],
+                *[a.cwd for a in self.ws.adapters.values() if a.remote is None],
             ]
             readiness_gates: Dict[str, ReadinessGateEntry] = {}
             schema_violations: List[str] = []
@@ -680,6 +721,30 @@ class OrchestratorEngine:
                 with schema_lock:
                     schema_violations.append(f"[{prod} -> {ev}] {msg}")
 
+            hub_cfg = self.ws.workspace.hub
+            hub_bind_host = "127.0.0.1"
+            hub_bind_port = 0
+            hub_advertise_url: Optional[str] = None
+            hub_ssl_ctx = None
+            hub_max_upload = 500 * 1024 * 1024
+            if hub_cfg is not None:
+                miss_hub: List[str] = []
+                hub_bind_host = hub_cfg.bind_host
+                hub_bind_port = hub_cfg.bind_port
+                hub_max_upload = hub_cfg.max_upload_bytes
+                if hub_cfg.advertise_url:
+                    hub_advertise_url = interpolate_template(hub_cfg.advertise_url, self.ws.master_env, miss_hub)
+                if hub_cfg.tls_cert and hub_cfg.tls_key:
+                    cert_p = interpolate_template(hub_cfg.tls_cert, self.ws.master_env, miss_hub)
+                    key_p = interpolate_template(hub_cfg.tls_key, self.ws.master_env, miss_hub)
+                    ca_p = (
+                        interpolate_template(hub_cfg.tls_ca, self.ws.master_env, miss_hub)
+                        if hub_cfg.tls_ca
+                        else None
+                    )
+                    if cert_p and key_p:
+                        hub_ssl_ctx = build_server_ssl_context(certfile=cert_p, keyfile=key_p, ca_cert=ca_p)
+
             hub = OrchestratorHubServer(
                 run_id=run_id,
                 artifacts_root_dir=artifacts_dir,
@@ -687,6 +752,11 @@ class OrchestratorEngine:
                 ledger=ledger,
                 redactor=redactor,
                 auth_token=hub_token,
+                max_upload_bytes=hub_max_upload,
+                bind_host=hub_bind_host,
+                bind_port=hub_bind_port,
+                advertise_url=hub_advertise_url,
+                ssl_context=hub_ssl_ctx,
                 allowed_artifact_roots=allowed_roots,
                 readiness_gates=readiness_gates,
                 on_timeline=lambda e: timeline.append(e),
@@ -858,6 +928,7 @@ class OrchestratorEngine:
                     default_cwd=self.ws.workspace_dir,
                     base_env=dict(os.environ),
                     resolve_env=self._build_saga_env_resolver(run_id, artifacts_dir, redactor),
+                    execute_command=self._build_saga_executor(redactor),
                     ledger=ledger,
                     redactor=redactor,
                     on_timeline=lambda e: timeline.append(to_clean_dict(e)),
@@ -1012,18 +1083,20 @@ class OrchestratorEngine:
 
         # 2. External command or verify_tag in child adapter env
         verify_cmd: Optional[List[str]] = None
+        verify_args: Optional[List[str]] = None
         if bc_spec.verify_command:
             verify_cmd = list(bc_spec.verify_command)
         elif bc_spec.verify_tag:
             fw = adapter.framework or "custom"
             if fw == "playwright":
-                verify_cmd = [*adapter.invoke.command, "--grep", bc_spec.verify_tag]
+                verify_args = ["--grep", bc_spec.verify_tag]
             elif fw == "appium":
-                verify_cmd = [*adapter.invoke.command, f"--tags={bc_spec.verify_tag}"]
+                verify_args = [f"--tags={bc_spec.verify_tag}"]
             elif fw == "katalon":
-                verify_cmd = [*adapter.invoke.command, f"-testSuitePath={bc_spec.verify_tag}"]
+                verify_args = [f"-testSuitePath={bc_spec.verify_tag}"]
             else:
-                verify_cmd = [*adapter.invoke.command, bc_spec.verify_tag]
+                verify_args = [bc_spec.verify_tag]
+            verify_cmd = [*adapter.invoke.command, *verify_args]
 
         if verify_cmd is None:
             return True, None
@@ -1036,8 +1109,11 @@ class OrchestratorEngine:
             "ORCH_BEGINNING_CONDITION_EVENT": primary_event,
             "ORCH_BEGINNING_CONDITION_MODE": "pre_stage",
         }
-        proc = run_process_in_group(
-            command=verify_cmd,
+        transport = self._get_transport(adapter, redactor)
+        proc = transport.run_job(
+            action="verify_bc",
+            command=verify_cmd if bc_spec.verify_command else (None if transport.is_remote else verify_cmd),
+            args=verify_args if (transport.is_remote and bc_spec.verify_tag) else None,
             cwd=adapter.cwd,
             env=bc_env,
             timeout_ms=min(bc_spec.timeout_ms, remaining_ms),
@@ -1150,6 +1226,7 @@ class OrchestratorEngine:
                     default_cwd=adapter.cwd,
                     base_env=dict(os.environ),
                     resolve_env=self._build_saga_env_resolver(run_id, artifacts_dir, redactor),
+                    execute_command=self._build_saga_executor(redactor),
                     ledger=ledger,
                     redactor=redactor,
                     on_timeline=on_timeline,
@@ -1222,8 +1299,11 @@ class OrchestratorEngine:
                     continue
 
             in_session_bc_before = len(hub.get_beginning_conditions())
-            proc = run_process_in_group(
-                command=[*adapter.invoke.command, *step.args],
+            transport = self._get_transport(adapter, redactor)
+            proc = transport.run_job(
+                action="invoke",
+                command=None if transport.is_remote else [*adapter.invoke.command, *step.args],
+                args=list(step.args),
                 cwd=adapter.cwd,
                 env=proj.env,
                 timeout_ms=min(step.timeout_ms or remaining_ms, remaining_ms),
@@ -1380,8 +1460,11 @@ class OrchestratorEngine:
             stderr_log = logs_dir / f"{step.id}_{p.id}.stderr.log"
             p_started = _now_iso()
 
-            proc = run_process_in_group(
-                command=[*adapter.invoke.command, *p.args],
+            transport = self._get_transport(adapter, redactor)
+            proc = transport.run_job(
+                action="invoke",
+                command=None if transport.is_remote else [*adapter.invoke.command, *p.args],
+                args=list(p.args),
                 cwd=adapter.cwd,
                 env=proj.env,
                 timeout_ms=min(p.timeout_ms or stage_timeout_ms, stage_timeout_ms),

@@ -135,6 +135,43 @@ export class OrchClient {
     filePath: string,
     opts?: { kind?: string; label?: string; stepId?: string },
   ): Promise<{ id: string; stored_path: string }> {
+    const host = new URL(this.config.hubUrl).hostname.toLowerCase();
+    const isRemote =
+      process.env.ORCH_REMOTE_MODE === '1' ||
+      !['127.0.0.1', 'localhost', '::1'].includes(host);
+
+    if (isRemote) {
+      const fs = await import('node:fs');
+      const path = await import('node:path');
+      const rawBytes = fs.readFileSync(filePath);
+      const fileName = path.basename(filePath);
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(rawBytes.length),
+        'X-Orch-Filename': encodeURIComponent(fileName),
+        'X-Orch-Kind': encodeURIComponent(opts?.kind ?? 'file'),
+        'X-Orch-Label': encodeURIComponent(opts?.label ?? fileName),
+        'X-Orch-Participant': encodeURIComponent(this.config.participant),
+        'X-Orch-Stage-Id': encodeURIComponent(this.config.stageId),
+      };
+      if (opts?.stepId) {
+        headers['X-Orch-Step-Id'] = encodeURIComponent(opts.stepId);
+      }
+      if (this.config.hubToken) {
+        headers['Authorization'] = `Bearer ${this.config.hubToken}`;
+      }
+      const res = await fetch(`${this.baseRunUrl}/artifacts/upload`, {
+        method: 'POST',
+        headers,
+        body: rawBytes,
+      });
+      if (!res.ok) {
+        throw new Error(`BatonOrch artifact upload failed (${res.status}): ${await res.text()}`);
+      }
+      const parsed = (await res.json()) as { ok: true; artifact: { id: string; stored_path: string } };
+      return parsed.artifact;
+    }
+
     const data = await this.request<{ ok: true; artifact: { id: string; stored_path: string } }>(
       '/artifacts',
       {

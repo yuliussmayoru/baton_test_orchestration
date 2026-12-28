@@ -105,11 +105,31 @@ class AdapterInvokeConfig(BaseModel):
     env_extra: Dict[str, str] = Field(default_factory=dict)
 
 
+class RemoteAuthSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mode: Literal["hmac", "bearer", "none"] = "hmac"
+    key_id: Optional[str] = None
+    secret: Optional[str] = None
+    token: Optional[str] = None
+
+
+class RemoteAdapterSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1)
+    app: Optional[str] = None
+    auth: RemoteAuthSpec = Field(default_factory=RemoteAuthSpec)
+    tls_ca: Optional[str] = None
+    tls_client_cert: Optional[str] = None
+    tls_client_key: Optional[str] = None
+    verify_tls: bool = True
+    timeout_ms: int = Field(default=30000, gt=0)
+
+
 class AdapterManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1)
     framework: SupportedFramework = "custom"
-    cwd: str = Field(min_length=1)
+    cwd: str = Field(default=".", min_length=1)
     strict_env: bool = True
     passthrough_env: List[str] = Field(default_factory=list)
     discovery: Optional[AdapterDiscovery] = None
@@ -118,6 +138,7 @@ class AdapterManifest(BaseModel):
     env_projection: Dict[str, EnvProjectionValue] = Field(default_factory=dict)
     invoke: AdapterInvokeConfig
     compensate: Optional[AdapterCommandConfig] = None
+    remote: Optional[RemoteAdapterSpec] = None
 
 
 class HttpReadinessProbe(BaseModel):
@@ -227,6 +248,17 @@ class ResourceSpec(BaseModel):
     concurrency: int = Field(default=1, gt=0)
 
 
+class HubNetworkConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    bind_host: str = "127.0.0.1"
+    bind_port: int = Field(default=0, ge=0, le=65535)
+    advertise_url: Optional[str] = None
+    tls_cert: Optional[str] = None
+    tls_key: Optional[str] = None
+    tls_ca: Optional[str] = None
+    max_upload_bytes: int = Field(default=500 * 1024 * 1024, gt=0)
+
+
 class WorkspaceManifest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: str = "1"
@@ -235,6 +267,7 @@ class WorkspaceManifest(BaseModel):
     reports_dir: str = "./reports"
     ledger_dir: str = "./.orch/ledger"
     locks_dir: str = "./.orch/locks"
+    hub: Optional[HubNetworkConfig] = None
     resources: Dict[str, ResourceSpec] = Field(default_factory=dict)
     adapters: Dict[str, str]
 

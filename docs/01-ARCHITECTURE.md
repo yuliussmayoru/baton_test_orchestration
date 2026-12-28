@@ -85,8 +85,11 @@ flowchart TB
 | 11 | Non-idempotent stage retry/resume | Stage-scoped Saga rollback before retrying/resuming a stage |
 | 12 | Async persistence lag (premature `emit`) | Server-confirmed emit rule + Hub `readiness_after_emit` polling gate |
 | 13 | Secret leakage in logs, ledger, and HTML reports | Recursive `SecretRedactor` (`***REDACTED***`) prior to persistence |
-| 14 | Orphan grandchild processes & port collisions | Detached PGID tree kill (`-pgid`) + ephemeral port `127.0.0.1:0` |
+| 14 | Orphan grandchild processes & port collisions | Detached PGID tree kill (`-pgid`) + ephemeral port `127.0.0.1:0` (and Linux zombie PID detection) |
 | 15 | Domain leakage into core framework | Strict 2-layer separation (`src/baton_orch/` vs domain workspace) |
+| 16 | Cross-platform headed video & trace visibility | Unified `1920x1080` FFmpeg stitcher + Interactive Replay GUI (`report.html` + `orch ui`) |
+| 17 | Boilerplate & missing downstream preconditions | 2-file Python API (`baton.config.py` + `tests/test_*.py`) + Hoare-Triple `BeginningCondition` gate |
+| 18 | Multi-server framework deployments (Server A/B/C) | Authenticated `orch agent` daemon (HMAC-SHA256 replay protection / Bearer / TLS + anti-RCE allowlist), network-bound Hub, HTTP streaming artifact/video upload, and remote LIFO Saga rollback |
 
 ---
 

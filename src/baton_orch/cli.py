@@ -308,6 +308,98 @@ def _run_sdk_command(positional: List[str], flags: Dict[str, str | bool]) -> Non
     print(f"Copied BatonOrch {lang} SDK template to: {dst_file}")
 
 
+def _run_agent_command(positional: List[str], flags: Dict[str, str | bool]) -> None:
+    import secrets as _secrets
+
+    if not positional or positional[0] in ("--help", "-h", "help") or flags.get("help"):
+        print(
+            "Usage:\n"
+            "  orch agent init [repo_path] [--dir <dir>] [--name <agent_name>] [--app <app_id>] [--port <9501>] [--auth hmac|bearer]\n"
+            "  orch agent start [--config <baton-agent.yaml>]\n\n"
+            "Runs an authenticated BatonOrch Remote Runner Agent on Server A/B/C so a central\n"
+            "BatonOrch Controller can trigger Playwright, Appium, or Katalon tests across servers."
+        )
+        return
+
+    sub = positional[0].lower()
+    if sub == "init":
+        from baton_orch.dsl.autodetect import detect_framework
+
+        out_dir = Path(_get_str(flags, "dir") or ".").resolve()
+        out_dir.mkdir(parents=True, exist_ok=True)
+        agent_name = _get_str(flags, "name") or out_dir.name
+        port = _get_str(flags, "port") or "9501"
+        auth_mode = (_get_str(flags, "auth") or "hmac").lower()
+        repo_path = Path(positional[1]).resolve() if len(positional) > 1 else out_dir
+        det = detect_framework(repo_path)
+        app_id = _get_str(flags, "app") or repo_path.name.lower().replace("-", "_").replace(" ", "_")
+        secret_val = _secrets.token_hex(24)
+
+        cfg_path = out_dir / "baton-agent.yaml"
+        if auth_mode == "bearer":
+            auth_block = (
+                "auth:\n"
+                "  mode: bearer\n"
+                "  tokens:\n"
+                '    - "${BATON_AGENT_TOKEN}"\n'
+            )
+            env_hint = f"export BATON_AGENT_TOKEN={secret_val}"
+        else:
+            auth_block = (
+                "auth:\n"
+                "  mode: hmac\n"
+                "  keys:\n"
+                '    orch-ctrl: "${BATON_AGENT_SECRET}"\n'
+            )
+            env_hint = f"export BATON_AGENT_SECRET={secret_val}"
+
+        cfg_path.write_text(
+            f'version: "1"\n'
+            f"agent_name: {agent_name}\n"
+            f'bind: "0.0.0.0:{port}"\n'
+            f"{auth_block}"
+            f"max_concurrent_jobs: 4\n"
+            f"apps:\n"
+            f"  {app_id}:\n"
+            f"    framework: {det.framework}\n"
+            f'    cwd: "{repo_path}"\n'
+            f"    strict_env: true\n",
+            encoding="utf-8",
+        )
+        print(f"Created BatonOrch Remote Agent config: {cfg_path}")
+        print(f"  Detected app : {app_id} (framework={det.framework}, cwd={repo_path})")
+        print(f"  1. Set secret: {env_hint}")
+        print(f"  2. Start     : orch agent start --config {cfg_path}")
+        return
+
+    if sub == "start":
+        from baton_orch.agent import BatonAgentServer, load_agent_config
+
+        cfg_raw = _get_str(flags, "config") or (positional[1] if len(positional) > 1 else "baton-agent.yaml")
+        cfg = load_agent_config(cfg_raw)
+        agent = BatonAgentServer(cfg)
+        url = agent.start()
+        print(
+            f'BatonOrch Remote Agent "{cfg.agent_name}" listening at {url} '
+            f"(auth={cfg.auth.mode}, apps={sorted(cfg.apps.keys())}). Press Ctrl+C to stop."
+        )
+        stop_ev = threading.Event()
+
+        def _sig(_s, _f):
+            stop_ev.set()
+
+        signal.signal(signal.SIGINT, _sig)
+        signal.signal(signal.SIGTERM, _sig)
+        try:
+            while not stop_ev.is_set():
+                stop_ev.wait(timeout=0.5)
+        finally:
+            agent.stop()
+        return
+
+    raise RuntimeError(f'Unknown agent subcommand "{sub}". Use `orch agent init` or `orch agent start`.')
+
+
 def _print_help() -> None:
     print(
         """orch (BatonOrch CLI, alias: baton-orch) — Zero-AI Deterministic Multi-Platform Test Orchestrator (Python)
@@ -324,6 +416,8 @@ Supported First-Class Frameworks: Playwright, Appium, Katalon Studio
   orch cleanup <run_id> [--workspace <config>] [--profile <env>]
   orch ui [workspace_or_dir] [--workspace <config>] [--port 4173]
   orch scan [workspace_or_dir] [--workspace <config>] [--adapter <name>] [--profile <env>]
+  orch agent init [repo_path] [--dir <dir>] [--name <agent>] [--port 9501] [--auth hmac|bearer]
+  orch agent start [--config <baton-agent.yaml>]
   orch --version
 
 Runner protocol commands (uses ORCH_HUB_URL & ORCH_RUN_ID from env):
@@ -368,6 +462,10 @@ def _run_cli(args: List[str]) -> None:
 
     if cmd == "sdk":
         _run_sdk_command(positional, flags)
+        return
+
+    if cmd == "agent":
+        _run_agent_command(positional, flags)
         return
 
     if cmd == "validate":
@@ -661,19 +759,55 @@ def _run_cli(args: List[str]) -> None:
         if not positional:
             raise RuntimeError("Usage: orch attach <file_path> [--kind <kind>] [--label <label>]")
         env = _require_hub_env()
-        status, parsed = _hub_request(
-            "POST",
-            f"{env['hub_url']}/runs/{env['run_id']}/artifacts",
-            env["hub_token"],
-            {
-                "file_path": positional[0],
-                "kind": _get_str(flags, "kind") or "file",
-                "label": _get_str(flags, "label"),
-                "participant": env["participant"],
-                "stage_id": env["stage_id"],
-                "step_id": _get_str(flags, "step"),
-            },
-        )
+        file_p = Path(positional[0]).resolve()
+        kind = _get_str(flags, "kind") or "file"
+        label = _get_str(flags, "label") or file_p.name
+        step_id = _get_str(flags, "step")
+        hub_host = urllib.parse.urlsplit(str(env["hub_url"])).hostname or ""
+        use_upload = os.environ.get("ORCH_REMOTE_MODE") == "1" or hub_host not in ("127.0.0.1", "localhost", "::1")
+        if use_upload:
+            if not file_p.exists():
+                raise FileNotFoundError(f"Artifact file not found: {file_p}")
+            raw_bytes = file_p.read_bytes()
+            headers: Dict[str, str] = {
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(len(raw_bytes)),
+                "X-Orch-Filename": urllib.parse.quote(file_p.name, safe=""),
+                "X-Orch-Kind": urllib.parse.quote(kind, safe=""),
+                "X-Orch-Label": urllib.parse.quote(label, safe=""),
+                "X-Orch-Participant": urllib.parse.quote(str(env["participant"] or "cli"), safe=""),
+                "X-Orch-Stage-Id": urllib.parse.quote(str(env["stage_id"] or "cli"), safe=""),
+            }
+            if step_id:
+                headers["X-Orch-Step-Id"] = urllib.parse.quote(step_id, safe="")
+            if env["hub_token"]:
+                headers["Authorization"] = f"Bearer {env['hub_token']}"
+            req = urllib.request.Request(
+                f"{env['hub_url']}/runs/{env['run_id']}/artifacts/upload",
+                data=raw_bytes,
+                method="POST",
+                headers=headers,
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=120.0) as resp:
+                    status, parsed = int(resp.status), json.loads(resp.read().decode("utf-8"))
+            except urllib.error.HTTPError as err:
+                raw = err.read().decode("utf-8", errors="replace")
+                status, parsed = int(err.code), {"error": raw}
+        else:
+            status, parsed = _hub_request(
+                "POST",
+                f"{env['hub_url']}/runs/{env['run_id']}/artifacts",
+                env["hub_token"],
+                {
+                    "file_path": positional[0],
+                    "kind": kind,
+                    "label": label,
+                    "participant": env["participant"],
+                    "stage_id": env["stage_id"],
+                    "step_id": step_id,
+                },
+            )
         if status >= 400:
             print(json.dumps(parsed), file=sys.stderr)
             sys.exit(1)

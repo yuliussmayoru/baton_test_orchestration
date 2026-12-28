@@ -114,6 +114,45 @@ class OrchClient {
 
     @Keyword
     static Map attach(String filePath, String kind = 'file', String label = null, String stepId = null) {
+        String hubUrl = System.getenv('ORCH_HUB_URL') ?: ''
+        String host = ''
+        try {
+            host = new URL(hubUrl).host?.toLowerCase() ?: ''
+        } catch (Exception ignored) {}
+        boolean isRemote = '1'.equals(System.getenv('ORCH_REMOTE_MODE')) || !(host in ['127.0.0.1', 'localhost', '::1', ''])
+        if (isRemote) {
+            File f = new File(filePath)
+            byte[] data = f.bytes
+            URL url = new URL("${getBaseUrl()}/artifacts/upload")
+            HttpURLConnection conn = (HttpURLConnection) url.openConnection()
+            conn.requestMethod = 'POST'
+            conn.connectTimeout = 15000
+            conn.readTimeout = 120000
+            conn.doOutput = true
+            conn.setRequestProperty('Content-Type', 'application/octet-stream')
+            conn.setRequestProperty('Content-Length', String.valueOf(data.length))
+            conn.setRequestProperty('X-Orch-Filename', URLEncoder.encode(f.name, 'UTF-8'))
+            conn.setRequestProperty('X-Orch-Kind', URLEncoder.encode(kind ?: 'file', 'UTF-8'))
+            conn.setRequestProperty('X-Orch-Label', URLEncoder.encode(label ?: f.name, 'UTF-8'))
+            conn.setRequestProperty('X-Orch-Participant', URLEncoder.encode(getParticipant(), 'UTF-8'))
+            conn.setRequestProperty('X-Orch-Stage-Id', URLEncoder.encode(getStageId(), 'UTF-8'))
+            if (stepId != null && !stepId.isEmpty()) {
+                conn.setRequestProperty('X-Orch-Step-Id', URLEncoder.encode(stepId, 'UTF-8'))
+            }
+            String token = System.getenv('ORCH_HUB_TOKEN')
+            if (token != null && !token.trim().isEmpty()) {
+                conn.setRequestProperty('Authorization', "Bearer ${token.trim()}")
+            }
+            conn.outputStream.withCloseable { it.write(data) }
+            int code = conn.responseCode
+            InputStream stream = (code >= 200 && code < 300) ? conn.inputStream : conn.errorStream
+            String text = stream ? stream.getText('UTF-8') : '{}'
+            if (code >= 400) {
+                throw new RuntimeException("BatonOrch artifact upload failed (HTTP ${code}): ${text}")
+            }
+            Map parsed = (Map) new JsonSlurper().parseText(text)
+            return (Map) parsed.artifact
+        }
         Map body = [
             file_path  : filePath,
             kind       : kind,

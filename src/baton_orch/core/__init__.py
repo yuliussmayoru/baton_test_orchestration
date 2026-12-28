@@ -1,5 +1,13 @@
 """BatonOrch Core exports."""
 
+from baton_orch.core.auth import (
+    RequestAuthenticator,
+    build_auth_headers,
+    build_client_ssl_context,
+    build_server_ssl_context,
+    compute_hmac_signature,
+    sign_hmac_headers,
+)
 from baton_orch.core.contract_validator import ContractValidationResult, ContractValidator
 from baton_orch.core.discovery import (
     DiscoveredTestCase,
@@ -29,6 +37,7 @@ from baton_orch.core.schemas import (
     load_yaml_file,
 )
 from baton_orch.core.secret_redactor import REDACTED, SECRET_KEY_PATTERN, SecretRedactor
+from baton_orch.core.transport import LocalTransport, RemoteAgentTransport, create_adapter_transport
 from baton_orch.core.ui_server import UiServerHandle, start_report_ui_server
 from baton_orch.core.validator import StaticValidationReport, ValidationIssue, validate_scenario_static
 from baton_orch.core.video_composer import (
@@ -47,12 +56,15 @@ __all__ = [
     "ContractValidator",
     "DiscoveredTestCase",
     "LoadedWorkspace",
+    "LocalTransport",
     "LockHandle",
     "OrchestratorEngine",
     "OrchestratorHubServer",
     "ProjectedEnvResult",
     "REDACTED",
     "ReadinessGateEntry",
+    "RemoteAgentTransport",
+    "RequestAuthenticator",
     "ResourceLockManager",
     "RunLedger",
     "RunLedgerState",
@@ -69,7 +81,12 @@ __all__ = [
     "ValidationIssue",
     "VideoComposeResult",
     "WorkspaceManifest",
+    "build_auth_headers",
+    "build_client_ssl_context",
+    "build_server_ssl_context",
     "compose_unified_video",
+    "compute_hmac_signature",
+    "create_adapter_transport",
     "discover_adapter_test_cases",
     "execute_saga_compensations",
     "extract_step_target_ref",
@@ -88,6 +105,7 @@ __all__ = [
     "read_text_entry_from_zip",
     "run_adapter_preflights",
     "run_process_in_group",
+    "sign_hmac_headers",
     "start_report_ui_server",
     "update_workspace_index_html",
     "validate_scenario_static",

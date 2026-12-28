@@ -1,0 +1,13 @@
+version: "1"
+agent_name: server-a-playwright
+bind: "0.0.0.0:9501"
+auth:
+  mode: hmac
+  keys:
+    orch-ctrl: "${SERVER_A_AGENT_SECRET}"
+max_concurrent_jobs: 4
+apps:
+  playwright_a:
+    framework: playwright
+    cwd: "/srv/tests/playwright-a"
+    strict_env: true

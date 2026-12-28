@@ -9,10 +9,19 @@ from pathlib import Path
 from typing import Dict, List, Literal, Mapping, Optional, Sequence, Tuple, Union
 
 from baton_orch.core.schemas import (
+    AdapterCommandConfig,
+    AdapterInvokeConfig,
     AdapterManifest,
+    AssertNotMatchesPreflightCheck,
+    EnvProjectionRef,
+    EnvProjectionStatic,
+    EnvProjectionValue,
     FileExistsPreflightCheck,
     HttpPreflightCheck,
     PreflightCheck,
+    RemoteAdapterSpec,
+    RemoteAuthSpec,
+    ZipEnvMatchPreflightCheck,
 )
 from baton_orch.dsl.adapters import (
     AppiumAdapter,
@@ -23,6 +32,19 @@ from baton_orch.dsl.adapters import (
     PlaywrightAdapter,
     StaticEnv,
 )
+
+
+def _to_projection(val: EnvInput) -> EnvProjectionValue:
+    if isinstance(val, Env):
+        return EnvProjectionRef(
+            ref=val.ref,
+            secret=val.secret,
+            required=val.required,
+            default=val.default,
+        )
+    if isinstance(val, StaticEnv):
+        return EnvProjectionStatic(value=val.value, secret=val.secret)
+    return str(val)
 
 DEFAULT_SECRET_SUFFIXES: Tuple[str, ...] = (
     "PASS",
@@ -76,6 +98,40 @@ class _EnvHelper:
 
 
 env = _EnvHelper()
+
+
+def _str_or_env_template(val: Optional[Union[str, Env]]) -> Optional[str]:
+    if val is None:
+        return None
+    if isinstance(val, Env):
+        return f"${{{val.ref}}}"
+    return val
+
+
+class _AuthHelper:
+    """Ergonomic factory for remote `orch agent` authentication in `baton.config.py`."""
+
+    @staticmethod
+    def hmac(*, key_id: Union[str, Env], secret: Union[str, Env]) -> RemoteAuthSpec:
+        return RemoteAuthSpec(
+            mode="hmac",
+            key_id=_str_or_env_template(key_id),
+            secret=_str_or_env_template(secret),
+        )
+
+    @staticmethod
+    def bearer(token: Union[str, Env]) -> RemoteAuthSpec:
+        return RemoteAuthSpec(
+            mode="bearer",
+            token=_str_or_env_template(token),
+        )
+
+    @staticmethod
+    def none() -> RemoteAuthSpec:
+        return RemoteAuthSpec(mode="none")
+
+
+auth = _AuthHelper()
 
 ConnectEnvValue = Union[EnvInput, EnvPrefix]
 
@@ -230,9 +286,16 @@ def expand_env_map(
 
 @dataclass
 class AppConnection:
-    """Simplified child-app connection built via `connect(path, ...)`."""
+    """Simplified child-app connection built via `connect(path, ...)` or `connect(remote=..., ...)`."""
 
-    path: str
+    path: Optional[str] = None
+    remote: Optional[Union[str, Env]] = None
+    app: Optional[str] = None
+    auth: Optional[RemoteAuthSpec] = None
+    tls_ca: Optional[str] = None
+    tls_client_cert: Optional[str] = None
+    tls_client_key: Optional[str] = None
+    verify_tls: bool = True
     framework: Optional[Literal["playwright", "appium", "katalon", "custom"]] = None
     env: Dict[str, ConnectEnvValue] = field(default_factory=dict)
     strict_env: bool = True
@@ -261,6 +324,107 @@ class AppConnection:
     prepare: Optional[List[str]] = None
     env_extra: Dict[str, str] = field(default_factory=dict)
 
+    def _compile_remote(
+        self,
+        name: str,
+        *,
+        master_env: Mapping[str, str],
+    ) -> AdapterManifest:
+        assert self.remote is not None
+        remote_url = _str_or_env_template(self.remote) or ""
+        fw = self.framework or "custom"
+        expanded_env = expand_env_map(self.env, master_env)
+        projection = {k: _to_projection(v) for k, v in expanded_env.items()}
+        projection.setdefault("ORCH_DEFER_CLEANUP", "1")
+        if self.skip_global_seed:
+            projection.setdefault("ORCH_SKIP_GLOBAL_SEED", "1")
+
+        checks: List[PreflightCheck] = list(self.preflight)
+        for key in self.block_prod:
+            checks.append(
+                AssertNotMatchesPreflightCheck(
+                    name=f"block-prod-{key.lower()}",
+                    type="assert_not_matches",
+                    value=f"${{{key}}}",
+                    pattern="(?i)(prod|production|live)",
+                    reason=f"Safety guard: {key} cannot point to production",
+                )
+            )
+        for key, pattern in self.block_urls.items():
+            checks.append(
+                AssertNotMatchesPreflightCheck(
+                    name=f"block-url-{key.lower()}",
+                    type="assert_not_matches",
+                    value=f"${{{key}}}",
+                    pattern=pattern,
+                    reason=f"Safety guard: {key} matched forbidden pattern",
+                )
+            )
+        for idx, file_path in enumerate(self.require_files, start=1):
+            checks.append(FileExistsPreflightCheck(name=f"check-file-{idx}", type="file_exists", path=file_path))
+        if self.apk is not None:
+            apk_ref = _str_or_env_template(self.apk) or ""
+            checks.append(FileExistsPreflightCheck(name="check-apk-exists", type="file_exists", path=apk_ref))
+            if self.apk_base_url is not None:
+                checks.append(
+                    ZipEnvMatchPreflightCheck(
+                        name="check-apk-baked-env",
+                        type="zip_env_match",
+                        zip_path=apk_ref,
+                        entry_path="assets/flutter_assets/.env",
+                        key="BASE_URL",
+                        expected=_str_or_env_template(self.apk_base_url) or "",
+                    )
+                )
+        if self.appium_url is not None:
+            checks.append(
+                HttpPreflightCheck(
+                    name="check-appium-health",
+                    type="http",
+                    url=_str_or_env_template(self.appium_url) or "",
+                    expect_status=200,
+                    timeout_ms=5000,
+                )
+            )
+        elif self.health_url is not None:
+            checks.append(
+                HttpPreflightCheck(
+                    name=f"check-{name}-health",
+                    type="http",
+                    url=_str_or_env_template(self.health_url) or "",
+                    expect_status=self.health_status,
+                    timeout_ms=5000,
+                )
+            )
+
+        prep_cfg = AdapterCommandConfig(command=list(self.prepare)) if self.prepare else None
+        if prep_cfg is None and fw == "playwright" and self.bdd:
+            prep_cfg = AdapterCommandConfig(command=["npx", "bddgen"])
+
+        return AdapterManifest(
+            name=name,
+            framework=fw,
+            cwd=f"remote://{self.app or name}",
+            strict_env=self.strict_env,
+            passthrough_env=list(self.passthrough),
+            prepare=prep_cfg,
+            preflight=checks,
+            env_projection=projection,
+            invoke=AdapterInvokeConfig(
+                command=list(self.command) if self.command else [f"<remote:{self.app or name}>"],
+                env_extra=dict(self.env_extra),
+            ),
+            remote=RemoteAdapterSpec(
+                url=remote_url,
+                app=self.app or name,
+                auth=self.auth or RemoteAuthSpec(mode="none"),
+                tls_ca=self.tls_ca,
+                tls_client_cert=self.tls_client_cert,
+                tls_client_key=self.tls_client_key,
+                verify_tls=self.verify_tls,
+            ),
+        )
+
     def compile(
         self,
         name: str,
@@ -268,6 +432,10 @@ class AppConnection:
         base_dir: Path,
         master_env: Mapping[str, str],
     ) -> AdapterManifest:
+        if self.remote is not None:
+            return self._compile_remote(name, master_env=master_env)
+        if not self.path:
+            raise ValueError(f'connect() for app "{name}" requires either a local path or remote=URL')
         raw_path = Path(self.path)
         resolved_cwd = raw_path if raw_path.is_absolute() else (base_dir / raw_path).resolve()
         detected = detect_framework(resolved_cwd)
@@ -375,8 +543,15 @@ class AppConnection:
 
 
 def connect(
-    path: str,
+    path: Optional[str] = None,
     *,
+    remote: Optional[Union[str, Env]] = None,
+    app: Optional[str] = None,
+    auth: Optional[RemoteAuthSpec] = None,
+    tls_ca: Optional[str] = None,
+    tls_client_cert: Optional[str] = None,
+    tls_client_key: Optional[str] = None,
+    verify_tls: bool = True,
     framework: Optional[Literal["playwright", "appium", "katalon", "custom"]] = None,
     env: Optional[Mapping[str, ConnectEnvValue]] = None,
     strict_env: bool = True,
@@ -401,9 +576,18 @@ def connect(
     prepare: Optional[Sequence[str]] = None,
     env_extra: Optional[Mapping[str, str]] = None,
 ) -> AppConnection:
-    """Connect a child test repository with deterministic framework auto-detection."""
+    """Connect a local child test repo or a remote `orch agent` server."""
+    if not path and not remote:
+        raise ValueError("connect() requires either a local repo `path` or `remote=` agent URL")
     return AppConnection(
         path=path,
+        remote=remote,
+        app=app,
+        auth=auth,
+        tls_ca=tls_ca,
+        tls_client_cert=tls_client_cert,
+        tls_client_key=tls_client_key,
+        verify_tls=verify_tls,
         framework=framework,
         env=dict(env or {}),
         strict_env=strict_env,

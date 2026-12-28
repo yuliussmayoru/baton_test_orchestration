@@ -1,0 +1,13 @@
+version: "1"
+agent_name: server-c-playwright
+bind: "0.0.0.0:9503"
+auth:
+  mode: bearer
+  tokens:
+    - "${SERVER_C_AGENT_TOKEN}"
+max_concurrent_jobs: 4
+apps:
+  playwright_b:
+    framework: playwright
+    cwd: "/srv/tests/playwright-b"
+    strict_env: true

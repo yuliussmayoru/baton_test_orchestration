@@ -28,6 +28,7 @@ from baton_orch.core.schemas import (
     AdapterManifest,
     BeginningConditionSpec,
     ConcurrentStep,
+    HubNetworkConfig,
     ParticipantSpec,
     ReadinessGate,
     ResourceSpec,
@@ -36,7 +37,7 @@ from baton_orch.core.schemas import (
     SequentialStep,
     WorkspaceManifest,
 )
-from baton_orch.dsl.adapters import AdapterDef
+from baton_orch.dsl.adapters import AdapterDef, Env
 from baton_orch.dsl.autodetect import AppConnection
 from baton_orch.dsl.contracts import Contract, event_name_from_class
 from baton_orch.dsl.scenario import (
@@ -373,6 +374,41 @@ def step(
     )
 
 
+def hub(
+    *,
+    bind: str = "0.0.0.0:9400",
+    advertise_url: Optional[Union[str, Env]] = None,
+    tls_cert: Optional[Union[str, Env]] = None,
+    tls_key: Optional[Union[str, Env]] = None,
+    tls_ca: Optional[Union[str, Env]] = None,
+    max_upload_mb: int = 500,
+) -> HubNetworkConfig:
+    """Configure Hub network binding & public advertise URL for distributed multi-server runs."""
+    cleaned = bind.strip()
+    if ":" in cleaned:
+        h, p_str = cleaned.rsplit(":", 1)
+        bind_host = h or "0.0.0.0"
+        bind_port = int(p_str)
+    else:
+        bind_host = cleaned or "0.0.0.0"
+        bind_port = 0
+
+    def _s(v: Optional[Union[str, Env]]) -> Optional[str]:
+        if v is None:
+            return None
+        return f"${{{v.ref}}}" if isinstance(v, Env) else v
+
+    return HubNetworkConfig(
+        bind_host=bind_host,
+        bind_port=bind_port,
+        advertise_url=_s(advertise_url),
+        tls_cert=_s(tls_cert),
+        tls_key=_s(tls_key),
+        tls_ca=_s(tls_ca),
+        max_upload_bytes=max(1, int(max_upload_mb)) * 1024 * 1024,
+    )
+
+
 class Config:
     """Single-file BatonOrch workspace configuration (`baton.config.py`)."""
 
@@ -383,6 +419,7 @@ class Config:
         apps: Mapping[str, Union[AppConnection, AdapterDef]],
         profile: Union[str, Sequence[str]] = ("./profiles/dev.env", "./profiles/dev.env.example"),
         locks: Optional[Mapping[str, int]] = None,
+        hub: Optional[HubNetworkConfig] = None,
         reports_dir: str = "./reports",
         ledger_dir: str = "./.orch/ledger",
         locks_dir: str = "./.orch/locks",
@@ -395,6 +432,7 @@ class Config:
         self.apps: Dict[str, Union[AppConnection, AdapterDef]] = dict(apps)
         self.profiles: List[str] = [profile] if isinstance(profile, str) else list(profile)
         self.locks = dict(locks or {})
+        self.hub = hub
         self.reports_dir = reports_dir
         self.ledger_dir = ledger_dir
         self.locks_dir = locks_dir
@@ -443,6 +481,7 @@ class Config:
             reports_dir=self.reports_dir,
             ledger_dir=self.ledger_dir,
             locks_dir=self.locks_dir,
+            hub=self.hub,
             resources={k: ResourceSpec(concurrency=v) for k, v in self.locks.items()},
             adapters={k: f"<config:{k}>" for k in adapters},
         )

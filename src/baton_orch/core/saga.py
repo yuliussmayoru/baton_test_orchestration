@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Set
 
 from baton_orch.core.ledger import RunLedger
-from baton_orch.core.process_runner import run_process_in_group
+from baton_orch.core.process_runner import RunProcessResult, run_process_in_group
 from baton_orch.core.secret_redactor import SecretRedactor
 from baton_orch.core.types import TimelineEntry
 
@@ -30,6 +30,7 @@ def execute_saga_compensations(
     redactor: SecretRedactor,
     only_stages: Optional[Set[str]] = None,
     resolve_env: Optional[Callable[[Dict[str, Any]], Dict[str, str]]] = None,
+    execute_command: Optional[Callable[[Dict[str, Any], Dict[str, str], int], RunProcessResult]] = None,
     timeout_ms: int = 30000,
     on_timeline: Optional[Callable[[TimelineEntry], None]] = None,
 ) -> SagaExecutionSummary:
@@ -57,13 +58,16 @@ def execute_saga_compensations(
         }
 
         try:
-            res = run_process_in_group(
-                command=list(comp["command"]),
-                cwd=cwd,
-                env=env,
-                timeout_ms=timeout_ms,
-                redactor=redactor,
-            )
+            if execute_command is not None:
+                res = execute_command(comp, env, timeout_ms)
+            else:
+                res = run_process_in_group(
+                    command=list(comp["command"]),
+                    cwd=cwd,
+                    env=env,
+                    timeout_ms=timeout_ms,
+                    redactor=redactor,
+                )
             executed_at = datetime.now(timezone.utc).isoformat()
             if res.exit_code == 0 and not res.timed_out:
                 comp["status"] = "executed"

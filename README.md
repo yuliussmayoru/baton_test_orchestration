@@ -2,9 +2,9 @@
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
-[![Zero AI at Runtime](https://img.shields.io/badge/runtime-100%25%20deterministic%20%7C%20zero%20AI-0f172a.svg)](docs/01-ARCHITECTURE.md)
+[![100% Deterministic Runtime](https://img.shields.io/badge/runtime-100%25%20deterministic-0f172a.svg)](docs/01-ARCHITECTURE.md)
 
-**Zero-AI, Deterministic Multi-Platform E2E Test Orchestrator Framework** (`Hub-and-Spoke`) written in **Python 3.11+**.
+**Deterministic Multi-Platform E2E Test Orchestrator Framework** (`Hub-and-Spoke`) written in **Python 3.11+**.
 
 BatonOrch connects existing test suites across **Playwright**, **Appium** (Python Behave/pytest), and **Katalon Studio** *(experimental contract-first template)* into reliable end-to-end release gates — passing **JSON Schema Draft 2020-12** contracts, verifying **Beginning Conditions** before downstream stages launch, rolling back shared state via a **LIFO Saga**, and stitching cross-platform Web (`1920x1080`) + Mobile (`9:16`) recordings into an **Interactive Replay GUI** with time-synced API payloads, DB queries, and karaoke-style BDD lyrics.
 
@@ -13,7 +13,7 @@ BatonOrch connects existing test suites across **Playwright**, **Appium** (Pytho
 ## Why BatonOrch?
 
 - **2-File Mental Model:** Maintain only **`baton.config.py`** (auto-detect & connect child repos) and **`tests/test_*.py`** (wire existing tests directly with `after=` and `verify_before=`).
-- **Zero AI at Runtime:** Every handoff, barrier wait, schema check, secret redaction, lock, and rollback is 100% deterministic.
+- **100% Deterministic Runtime:** Every handoff, barrier wait, schema check, secret redaction, lock, and rollback is strictly deterministic and reproducible.
 - **Hoare-Triple Beginning Condition Gates:** Verify upstream JSON outputs actually exist in the downstream platform (`BEGINNING_CONDITION_FAIL`) in seconds before booting heavy Android emulators or browsers.
 - **Logical Host Container (`.env` Isolation):** Namespaced master `.env` profiles + `env.prefix(...)` projection + automatic secret redaction (`SecretRedactor`) + ephemeral localhost Hub (`127.0.0.1:0`) with per-run Bearer token auth.
 - **LIFO Saga Cleanup & Stage Resume:** Deferred cleanup (`ORCH_DEFER_CLEANUP=1`), persistent JSONL ledger, stage-scoped rollback, and `orch resume` from any failed stage.
@@ -143,7 +143,7 @@ Run `orch agent start` on each test server (`examples/distributed-demo/`), then 
 
 ## Documentation
 
-- [01 — Architecture & 17 Failure-Mode Mitigations](docs/01-ARCHITECTURE.md)
+- [01 — Architecture & 18 Failure-Mode Mitigations](docs/01-ARCHITECTURE.md)
 - [02 — Hub Protocol, Contracts, Environment & CLI Reference](docs/02-PROTOCOL-AND-CONTRACTS.md)
 - [03 — Framework Adapter Guides (Playwright, Appium, Katalon Studio)](docs/03-FRAMEWORK-ADAPTER-GUIDES.md)
 - [Contributing Guide](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md)

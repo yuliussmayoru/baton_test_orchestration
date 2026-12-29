@@ -208,7 +208,7 @@ def _run_init_command(positional: List[str], flags: Dict[str, str | bool]) -> No
         comment = f"# auto-detected: {det.framework}" + (" (bdd)" if det.bdd else "")
         app_entries.append(
             f'        "{app_name}": connect(\n'
-            f'            "{abs_repo}",  {comment}\n'
+            f"            {str(abs_repo)!r},  {comment}\n"
             f'            env={{"BASE_URL": env("{app_name.upper()}_BASE_URL", required=False)}},\n'
             f"        ),"
         )
@@ -355,14 +355,14 @@ def _run_agent_command(positional: List[str], flags: Dict[str, str | bool]) -> N
 
         cfg_path.write_text(
             f'version: "1"\n'
-            f"agent_name: {agent_name}\n"
+            f"agent_name: {json.dumps(agent_name)}\n"
             f'bind: "0.0.0.0:{port}"\n'
             f"{auth_block}"
             f"max_concurrent_jobs: 4\n"
             f"apps:\n"
             f"  {app_id}:\n"
             f"    framework: {det.framework}\n"
-            f'    cwd: "{repo_path}"\n'
+            f"    cwd: {json.dumps(str(repo_path))}\n"
             f"    strict_env: true\n",
             encoding="utf-8",
         )

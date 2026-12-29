@@ -1,4 +1,4 @@
-name: CI
+3name: CI
 
 on:
   push:

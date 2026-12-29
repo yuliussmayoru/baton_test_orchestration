@@ -206,11 +206,15 @@ class BatonAgentServer:
 
     def _send_json(self, handler: BaseHTTPRequestHandler, status: int, body: Any) -> None:
         raw = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        handler.send_response(status)
-        handler.send_header("Content-Type", "application/json; charset=utf-8")
-        handler.send_header("Content-Length", str(len(raw)))
-        handler.end_headers()
-        handler.wfile.write(raw)
+        try:
+            handler.send_response(status)
+            handler.send_header("Content-Type", "application/json; charset=utf-8")
+            handler.send_header("Content-Length", str(len(raw)))
+            handler.send_header("Connection", "close")
+            handler.end_headers()
+            handler.wfile.write(raw)
+        except OSError:
+            pass
 
     def _read_body(self, handler: BaseHTTPRequestHandler) -> Tuple[Optional[bytes], Optional[Tuple[int, str]]]:
         cl_raw = handler.headers.get("Content-Length")
@@ -421,7 +425,7 @@ class BatonAgentServer:
         host_local_keys = {"PATH", "HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT", "WINDIR", "COMSPEC"}
         for k, v in incoming_env.items():
             ks = str(k)
-            if ks in host_local_keys:
+            if ks.upper() in host_local_keys:
                 continue
             merged[ks] = str(v)
         if app.strict_env:
